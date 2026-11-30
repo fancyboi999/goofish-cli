@@ -58,7 +58,8 @@ def main() -> None:
     root = Path(sys.argv[1])
     folders = sorted(p for p in root.iterdir() if p.is_dir())
     if not folders:
-        print(f"{root} 下没有子目录"); sys.exit(1)
+        print(f"{root} 下没有子目录")
+        sys.exit(1)
 
     for i, folder in enumerate(folders):
         if i > 0:
