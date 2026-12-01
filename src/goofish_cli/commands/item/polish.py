@@ -1,4 +1,4 @@
-"""擦亮在售商品；写请求不自动重试。"""
+"""擦亮在售商品。"""
 
 from typing import Any
 
@@ -37,16 +37,17 @@ def polish(item_id: str, *, dry_run: bool = False) -> dict[str, Any]:
     detail_raw = call(session, api="mtop.idle.pc.idleitem.editDetail", data=payload,
                       version="1.0", spm_cnt="a21ybx.item.0.0")
     detail = detail_raw.get("data")
-    if not isinstance(detail, dict) or str(detail.get("itemStatus", "")).strip() != "0":
-        raise GoofishError("商品不是在售状态，拒绝擦亮")
+    status = detail.get("itemStatus") if isinstance(detail, dict) else None
+    item_status = str(status).strip() if status is not None else ""
+    if item_status != "0":
+        raise GoofishError(f"商品不是在售状态（itemStatus={item_status or '缺失'}），拒绝擦亮")
     with write_operation(session, "item.write"):
-        raw = call(session, api=_API, data=payload, version=_VERSION, _auto_refresh=False)
+        raw = call(session, api=_API, data=payload, version=_VERSION)
     ret = raw.get("ret") or []
     message = " | ".join(ret) if isinstance(ret, list) else str(ret)
     return {
         "item_id": item_id,
-        "changed": {"polished_at": {"old": None, "new": None}},
-        "change_note": "平台未提供可核实的商品擦亮时间，old/new 不可用",
+        "changed": {},
         "ok": "SUCCESS" in message,
         "message": message,
     }

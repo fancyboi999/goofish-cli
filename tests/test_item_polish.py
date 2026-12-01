@@ -15,6 +15,8 @@ def test_dry_run_is_offline(monkeypatch):
     assert result.exit_code == 0, result.output
     data = json.loads(result.output)
     assert data["request"] == {"api": "mtop.taobao.idle.item.polish", "version": "2.0", "data": {"itemId": "123"}}
+    assert data["changed"] == {}
+    assert "change_note" not in data
 
 
 def test_polish_writes_once(monkeypatch, tmp_path):
@@ -31,10 +33,10 @@ def test_polish_writes_once(monkeypatch, tmp_path):
     result = mod.polish("123")
     assert result["ok"] is True
     assert result["message"] == "SUCCESS::ok"
-    assert result["changed"] == {"polished_at": {"old": None, "new": None}}
-    assert "不可用" in result["change_note"]
+    assert result["changed"] == {}
+    assert "change_note" not in result
     assert len(calls) == 2
-    assert calls[1] == ("mtop.taobao.idle.item.polish", {"itemId": "123"}, {"version": "2.0", "_auto_refresh": False})
+    assert calls[1] == ("mtop.taobao.idle.item.polish", {"itemId": "123"}, {"version": "2.0"})
 
 
 @pytest.mark.parametrize("status", ["1", "-1", "-2", "", None])
@@ -42,7 +44,7 @@ def test_not_on_sale_rejected(monkeypatch, status):
     monkeypatch.setattr(mod.Session, "load", lambda: MagicMock(unb="test"))
     call = MagicMock(return_value={"data": {"itemStatus": status}})
     monkeypatch.setattr(mod, "call", call)
-    with pytest.raises(GoofishError):
+    with pytest.raises(GoofishError, match=f"itemStatus={status or '缺失'}"):
         mod.polish("123")
     assert call.call_count == 1
 
