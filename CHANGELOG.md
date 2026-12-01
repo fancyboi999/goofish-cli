@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.8.0](https://github.com/fancyboi999/goofish-cli/compare/v0.7.0...v0.8.0) (2026-12-01)
+
+
+### Features
+
+* **item:** add guarded polish command ([#68](https://github.com/fancyboi999/goofish-cli/issues/68)) ([f47bf20](https://github.com/fancyboi999/goofish-cli/commit/f47bf20c2ad63f0740df779620092d22c5f09a35))
+
 ## [0.7.0](https://github.com/fancyboi999/goofish-cli/compare/v0.6.6...v0.7.0) (2026-11-26)
 
 
