@@ -33,10 +33,27 @@ def resolve_cookie_path(cookie_path: Path | str | None = None) -> Path:
     """解析实际 cookie 文件路径。优先级：显式入参 > GOOFISH_COOKIES_PATH > 默认。
 
     `Session.load()` 和自动刷新写回逻辑必须走同一套解析，避免"读一个路径、写另一个"。
+
+    默认路径 `~/.goofish-cli/cookies.json` 在受限环境（沙箱 / 容器 / 只读 home）
+    下不可写，免密刷新后的 cookie 存不下来，下一进程又变回旧 cookie →
+    表现为"刷新了但立刻又失效"。改走 `core.paths.cookies_path()`：
+    落到一个确定且可写的状态目录。
     """
-    return Path(os.path.expanduser(
-        cookie_path or os.environ.get("GOOFISH_COOKIES_PATH") or DEFAULT_COOKIE_PATH
-    ))
+    if cookie_path:
+        return Path(os.path.expanduser(cookie_path))
+    env = os.environ.get("GOOFISH_COOKIES_PATH")
+    if env:
+        return Path(os.path.expanduser(env))
+    from goofish_cli.core.paths import cookies_path
+
+    return cookies_path()
+def _device_cache_path() -> Path:
+    """device_id 缓存路径（同样要落在可写目录，理由同 cookies_path）。"""
+    from goofish_cli.core.paths import state_dir
+
+    return state_dir() / "device.json"
+
+
 DEVICE_CACHE_PATH = Path.home() / ".goofish-cli" / "device.json"
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -208,17 +225,23 @@ def _load_or_mint_device_id(unb: str) -> str:
     JS 重新随机生成 device_id，token 签发时用 A，/reg 时用 B，会返回 401
     "device id or appkey is not equal"。
     """
-    if DEVICE_CACHE_PATH.exists():
+    path = _device_cache_path()
+    if path.exists():
         try:
-            raw = json.loads(DEVICE_CACHE_PATH.read_text())
+            raw = json.loads(path.read_text())
             if raw.get("unb") == unb and raw.get("device_id"):
                 return raw["device_id"]
         except (json.JSONDecodeError, OSError):
             pass
     device_id = generate_device_id(unb)
-    DEVICE_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    DEVICE_CACHE_PATH.write_text(json.dumps({"unb": unb, "device_id": device_id}))
-    DEVICE_CACHE_PATH.chmod(0o600)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"unb": unb, "device_id": device_id}))
+        path.chmod(0o600)
+    except OSError:
+        # 落盘失败（沙箱目录不可写）不该拖垮整个会话：device_id 只影响
+        # IM WebSocket 签发，CLI 的 mtop 调用不依赖它。
+        pass
     return device_id
 
 

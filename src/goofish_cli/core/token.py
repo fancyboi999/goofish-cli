@@ -18,6 +18,15 @@ from goofish_cli.core.session import Session
 
 IM_APP_KEY = "444e9908a51d1cb236a27862abc769c9"
 TOKEN_CACHE = Path.home() / ".goofish-cli" / "im_token.json"
+
+
+def _token_cache() -> Path:
+    """IM token 缓存路径（默认路径在受限环境下不可写，改走可写状态目录）。"""
+    from goofish_cli.core.paths import state_dir
+
+    return state_dir() / "im_token.json"
+
+
 DEFAULT_TTL = 30 * 60  # 30 分钟，远低于真实 token 过期（观察约 2h）
 
 
@@ -29,10 +38,11 @@ def _ttl() -> int:
 
 
 def _load_cache(unb: str) -> str | None:
-    if not TOKEN_CACHE.exists():
+    path = _token_cache()
+    if not path.exists():
         return None
     try:
-        raw = json.loads(TOKEN_CACHE.read_text())
+        raw = json.loads(path.read_text())
     except (json.JSONDecodeError, OSError):
         return None
     if raw.get("unb") != unb:
@@ -43,9 +53,14 @@ def _load_cache(unb: str) -> str | None:
 
 
 def _save_cache(unb: str, token: str) -> None:
-    TOKEN_CACHE.parent.mkdir(parents=True, exist_ok=True)
-    TOKEN_CACHE.write_text(json.dumps({"unb": unb, "token": token, "t": time.time()}))
-    TOKEN_CACHE.chmod(0o600)
+    path = _token_cache()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"unb": unb, "token": token, "t": time.time()}))
+        path.chmod(0o600)
+    except OSError:
+        # 落盘失败不该拖垮流程：缓存只是省一次换 token，丢了下次重新换即可。
+        pass
 
 
 def get_access_token(session: Session, *, force_refresh: bool = False) -> str:

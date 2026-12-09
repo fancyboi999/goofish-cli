@@ -25,10 +25,21 @@ def _rpm(bucket: str = "") -> int:
         return default
 
 
+def _state_path() -> Path:
+    env = os.environ.get("GOOFISH_LIMITER_PATH")
+    if env:
+        return Path(env).expanduser()
+    # 默认路径 `~/.goofish-cli/limiter.json` 在受限环境（沙箱 / 容器 / 只读 home）
+    # 下不可写，限流预算写不进去会直接抛「本机护栏状态无法持久化」。改走可写状态目录。
+    from goofish_cli.core.paths import limiter_path
+
+    return limiter_path()
+
+
 def check(bucket: str, *, account: str = "") -> None:
     window = 60.0
     rpm = _rpm(bucket)
-    path = Path(os.environ.get("GOOFISH_LIMITER_PATH", str(STATE_PATH))).expanduser()
+    path = _state_path()
     key = f"account/{hashlib.sha256(account.encode()).hexdigest()}/{bucket}" if account else bucket
     with locked_state(path) as state:
         now = time.time()

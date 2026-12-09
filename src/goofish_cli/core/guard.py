@@ -18,7 +18,14 @@ DEFAULT_BREAK_MINUTES = 10
 
 
 def _path() -> Path:
-    return Path(os.environ.get("GOOFISH_GUARD_PATH", str(STATE_PATH))).expanduser()
+    env = os.environ.get("GOOFISH_GUARD_PATH")
+    if env:
+        return Path(env).expanduser()
+    # 默认路径 `~/.goofish-cli/circuit.json` 在受限环境（沙箱 / 容器 / 只读 home）
+    # 下不可写，发布/上传前 check() 直接抛「本机护栏状态无法持久化」。改走可写状态目录。
+    from goofish_cli.core.paths import guard_path
+
+    return guard_path()
 
 
 def _break_seconds() -> int:

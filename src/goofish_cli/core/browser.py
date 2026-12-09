@@ -34,7 +34,15 @@ from loguru import logger
 from goofish_cli.core.cookie_types import CookieRecord
 from goofish_cli.core.session import Session
 
-PROFILES_PARENT = Path.home() / ".goofish-cli" / "profiles"
+# 在受限环境（沙箱 / 容器 / 只读 home）下，`~/.goofish-cli` 往往建不了 profile
+# 目录 → launch_persistent_context 抛 EPERM（表现为免密刷新/扫码/搜索全部静默
+# 卡死，易误判成平台风控限流）。profile 根目录统一走 paths.profiles_dir()，
+# 可用 GOOFISH_PROFILES_DIR 指到可写目录；未设置时自动挑一个可写位置。
+def _profiles_parent() -> Path:
+    """profile 根目录（每次调用时求值，便于运行期改环境变量）。"""
+    from goofish_cli.core.paths import profiles_dir
+
+    return profiles_dir()
 
 # 淘系签名链路 cookie（历史上跨 .taobao.com），其余默认落 .goofish.com。
 # 仅用于 legacy flat dict 格式（无 domain 信息时）的窄映射兜底。
@@ -88,6 +96,71 @@ def _load_cookies_from_session() -> list[CookieRecord]:
     ]
 
 
+def _writable_temp_candidates() -> list[Path]:
+    """按优先级给出可写的临时目录候选（供 _ensure_writable_temp 用）。"""
+    from goofish_cli.core.paths import temp_dir
+
+    cands: list[Path] = []
+    env_tmp = os.environ.get("GOOFISH_TMP_DIR")
+    if env_tmp:
+        cands.append(Path(env_tmp))
+    try:
+        cands.append(temp_dir())
+    except Exception:  # noqa: BLE001
+        pass
+    cands.append(_profiles_parent())
+    cands.append(Path.cwd())
+    return cands
+
+
+def _ensure_writable_temp() -> None:
+    """把 TEMP/TMP/TMPDIR 指到一个真正可写的目录。
+
+    playwright 的 node driver 会用 `os.tmpdir()` 建 `playwright-artifacts-*` 临时目录；
+    受限环境（沙箱 / 容器 / 只读 home）下系统 `%TEMP%` 对子进程是 EPERM，
+    表现是 `BrowserType.launch: EPERM ... mkdtemp playwright-artifacts-XXXXXX`，
+    进而让免密刷新 / 扫码 / 搜索全部起不来（易被误判成平台风控限流）。
+    """
+    import tempfile
+
+    def _ok(p: Path) -> bool:
+        # 探针用「普通写文件 + 删除」：某些沙箱下 tempfile.NamedTemporaryFile
+        # 在不可写目录里会挂起而不是抛异常（实测会整个进程无输出）。
+        probe = p / "_probe_write.tmp"
+        try:
+            p.mkdir(parents=True, exist_ok=True)
+            probe.write_text("x")
+            probe.unlink()
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    # Node 的 os.tmpdir() 只看 TEMP/TMP，python 的 tempfile 只看 TMPDIR ——
+    # 必须两个都指到可写目录，否则 playwright 的 node driver 建不了
+    # playwright-artifacts-* 目录（EPERM）。统一交给 paths.apply_env()。
+    from goofish_cli.core.paths import apply_env, temp_dir
+
+    apply_env()
+    target = temp_dir()
+    if _ok(target):
+        os.environ["TEMP"] = str(target)
+        os.environ["TMP"] = str(target)
+        os.environ["TMPDIR"] = str(target)
+        import tempfile as _tf
+
+        _tf.tempdir = str(target)
+        return
+
+    for cand in _writable_temp_candidates():
+        if _ok(cand):
+            os.environ["TEMP"] = str(cand)
+            os.environ["TMP"] = str(cand)
+            os.environ["TMPDIR"] = str(cand)
+            import tempfile as _tf
+
+            _tf.tempdir = str(cand)
+            return
+
 @asynccontextmanager
 async def goofish_page(
     *,
@@ -125,7 +198,8 @@ async def goofish_page(
         # 默认 headful。CI 用户显式 GOOFISH_HEADLESS=1 切回（可能触发风控）。
         headless = os.environ.get("GOOFISH_HEADLESS") == "1"
 
-    profiles_parent = PROFILES_PARENT
+    profiles_parent = _profiles_parent()
+    _ensure_writable_temp()
     if cookies is None:
         cookies = _load_cookies_from_session()
     pw_cookies = _cookies_to_playwright(cookies)
