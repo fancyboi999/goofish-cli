@@ -79,7 +79,7 @@ def parse_message(model: dict[str, Any], cid: str) -> dict[str, Any]:
 
 @asynccontextmanager
 async def history_connection(session: Session) -> AsyncIterator[Any]:
-    token = get_access_token(session)
+    token = await asyncio.to_thread(get_access_token, session)
     async with connect(session) as ws:
         mids = await register(ws, session, token)
         heartbeat = asyncio.create_task(heartbeat_loop(ws))
