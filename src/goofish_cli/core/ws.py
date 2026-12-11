@@ -19,6 +19,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import websockets
 from loguru import logger
@@ -341,19 +342,80 @@ def cid_from_create_ack(ack: dict[str, Any] | None) -> str:
     return ""
 
 
-async def collect_session_cids(session: Session, duration: float = 5.0) -> list[dict[str, Any]]:
-    """连 WS + /reg + ackDiff(pts=0)，收 duration 秒，返回所有 push 到的 session cid。
+def parse_newest_conversation(item: Any) -> dict[str, Any] | None:
+    """解析 `/r/Conversation/listNewest` 返回的单条 `singleChatUserConversation`。"""
+    if not isinstance(item, dict):
+        return None
+    sc = item.get("singleChatUserConversation")
+    if not isinstance(sc, dict):
+        return None
+    last_wrapper = sc.get("lastMessage") or {}
+    lm = last_wrapper.get("message") if isinstance(last_wrapper, dict) else None
+    lm = lm if isinstance(lm, dict) else {}
+    ext = lm.get("extension") if isinstance(lm.get("extension"), dict) else {}
+    raw_cid = sc.get("cid") or lm.get("cid") or ""
+    cid = str(raw_cid).split("@")[0].strip()
+    if not cid:
+        return None
 
-    涵盖两路：
+    item_id = ""
+    participants: list[str] = []
+    reminder_url = ext.get("reminderUrl")
+    if isinstance(reminder_url, str) and reminder_url:
+        query = parse_qs(urlsplit(reminder_url).query)
+        if query.get("itemId"):
+            item_id = str(query["itemId"][0]).strip()
+        if query.get("peerUserId"):
+            participants.append(str(query["peerUserId"][0]).removesuffix("@goofish").strip())
+
+    sender_uid = ext.get("senderUserId")
+    if sender_uid:
+        participants.append(str(sender_uid).removesuffix("@goofish").strip())
+    sender_obj = lm.get("sender")
+    if isinstance(sender_obj, dict) and sender_obj.get("uid"):
+        participants.append(str(sender_obj["uid"]).removesuffix("@goofish").strip())
+
+    raw_stype = ext.get("sessionType")
+    try:
+        session_type = int(raw_stype) if raw_stype is not None and raw_stype != "" else 1
+    except (ValueError, TypeError):
+        session_type = 1
+
+    ts = sc.get("modifyTime") or lm.get("createAt") or ""
+    red_point = sc.get("redPoint")
+    unread = red_point if isinstance(red_point, int) and not isinstance(red_point, bool) else None
+    return {
+        "cid": cid,
+        "session_type": session_type,
+        "item_id": item_id,
+        "last_msg_id": str(lm.get("messageId") or ""),
+        "last_msg_ts": str(ts) if ts else "",
+        "unread": unread,
+        "participant_user_ids": list(dict.fromkeys(p for p in participants if p)),
+    }
+
+
+async def collect_session_cids(
+    session: Session, duration: float = 5.0, *, newest_limit: int = 0
+) -> list[dict[str, Any]]:
+    """连 WS + /reg + ackDiff(pts=0)，收 duration 秒，返回所有发现到的 session cid。
+
+    涵盖三路（复用同一条 WS 连接）：
     - `/s/vulcan` 里 `operation.sessionInfo`（历史会话激活事件）
     - `extract_meta_event` 的 `new_msg`（最新未读通知）
+    - 当 `newest_limit > 0` 时，在 `/s/vulcan` 就绪后发起一次有界的
+      `/r/Conversation/listNewest`（`[0, newest_limit]`），补齐手机端最近新聊。
 
-    返回会话标识、类型、商品、消息时间通知和 owner/extUser 角色参加者。
-    角色字段不能直接当对端，也不包含昵称和消息正文；调用方结合当前账号与
+    返回会话标识、类型、商品、消息时间通知和参加者线索。调用方结合当前账号与
     最近消息页确认身份。itemSellerId 与 squadName 不用于对端身份推断。
     """
     token = get_access_token(session)
     acc: dict[str, dict[str, Any]] = {}
+    newest_mid: str | None = None
+    # 关键：extract_push_messages 可能经 pyexecjs 同步拉起多个 node 子进程解码旧协议包，
+    # 若在 WS recv 循环内同步解密，会把时间窗全部吃光导致漏读紧随其后的 /s/vulcan 与 listNewest。
+    # 因此先缓存原始推送帧，待 WS 收帧结束后统一解码合并。
+    push_frames: list[dict[str, Any]] = []
 
     async with connect(session) as ws:
         reg_mid = generate_mid()
@@ -404,47 +466,99 @@ async def collect_session_cids(session: Session, duration: float = 5.0) -> list[
                     msg = json.loads(raw)
                 except json.JSONDecodeError:
                     continue
-                if (msg.get("headers") or {}).get("mid") == reg_mid and msg.get("code") != 200:
+                frame_mid = (msg.get("headers") or {}).get("mid")
+                if frame_mid == reg_mid and msg.get("code") != 200:
                     raise GoofishError(f"IM 会话发现注册失败：code={msg.get('code')}")
                 with suppress(Exception):
                     await ws.send(json.dumps(build_ack(msg)))
 
-                for decoded in extract_push_messages(msg):
-                    if not isinstance(decoded, dict):
-                        continue
-                    # a) 会话激活事件：{sessionId, chatType, operation:{sessionInfo:{extensions}}}
-                    cid = str(decoded.get("sessionId") or "")
-                    op = decoded.get("operation") or {}
-                    sess_info = op.get("sessionInfo") if isinstance(op, dict) else None
-                    if cid and isinstance(sess_info, dict):
-                        ext = sess_info.get("extensions") or {}
-                        entry = acc.setdefault(cid, {"cid": cid})
-                        entry["session_type"] = (
-                            sess_info.get("sessionType")
-                            or decoded.get("chatType")
-                            or entry.get("session_type", 0)
+                if newest_mid and frame_mid == newest_mid:
+                    if msg.get("code") == 200 and isinstance(msg.get("body"), list):
+                        for raw_conv in msg["body"]:
+                            parsed = parse_newest_conversation(raw_conv)
+                            if not parsed:
+                                continue
+                            entry = acc.setdefault(parsed["cid"], {"cid": parsed["cid"]})
+                            if not entry.get("session_type"):
+                                entry["session_type"] = parsed["session_type"]
+                            if parsed["item_id"] and not entry.get("item_id"):
+                                entry["item_id"] = parsed["item_id"]
+                            if parsed["last_msg_id"] and not entry.get("last_msg_id"):
+                                entry["last_msg_id"] = parsed["last_msg_id"]
+                            if parsed["last_msg_ts"] and not entry.get("last_msg_ts"):
+                                entry["last_msg_ts"] = parsed["last_msg_ts"]
+                            if parsed["unread"] is not None and entry.get("unread") is None:
+                                entry["unread"] = parsed["unread"]
+                            merged_p = list(
+                                dict.fromkeys(
+                                    (entry.get("participant_user_ids") or [])
+                                    + parsed["participant_user_ids"]
+                                )
+                            )
+                            entry["participant_user_ids"] = merged_p
+                    else:
+                        logger.debug(
+                            "listNewest 未返回预期列表（code=%s），已回退被动推送",
+                            msg.get("code"),
                         )
-                        entry["item_id"] = str(ext.get("itemId") or entry.get("item_id", ""))
-                        entry["participant_user_ids"] = list(
-                            dict.fromkeys(
-                                str(ext[k]).removesuffix("@goofish")
-                                for k in ("ownerUserId", "extUserId")
-                                if ext.get(k)
+                    continue
+
+                if newest_limit > 0 and newest_mid is None and msg.get("lwp") == "/s/vulcan":
+                    newest_mid = generate_mid()
+                    with suppress(Exception):
+                        await ws.send(
+                            json.dumps(
+                                {
+                                    "lwp": "/r/Conversation/listNewest",
+                                    "headers": {"mid": newest_mid},
+                                    "body": [0, newest_limit],
+                                }
                             )
                         )
-                        continue
 
-                    # b) new_msg：{"1":"cid@goofish","2":1,"3":msgId,"4":ts}
-                    meta = extract_meta_event(decoded)
-                    if meta and meta.get("event") == "new_msg":
-                        cid2 = meta["cid"]
-                        entry = acc.setdefault(cid2, {"cid": cid2})
-                        entry["last_msg_id"] = meta.get("msg_id", "")
-                        entry["last_msg_ts"] = meta.get("ts", "")
+                if isinstance((msg.get("body") or {}).get("syncPushPackage"), dict):
+                    push_frames.append(msg)
         finally:
             hb.cancel()
             with suppress(asyncio.CancelledError):
                 await hb
+
+    for msg in push_frames:
+        for decoded in extract_push_messages(msg):
+            if not isinstance(decoded, dict):
+                continue
+            # a) 会话激活事件：{sessionId, chatType, operation:{sessionInfo:{extensions}}}
+            cid = str(decoded.get("sessionId") or "")
+            op = decoded.get("operation") or {}
+            sess_info = op.get("sessionInfo") if isinstance(op, dict) else None
+            if cid and isinstance(sess_info, dict):
+                ext = sess_info.get("extensions") or {}
+                entry = acc.setdefault(cid, {"cid": cid})
+                entry["session_type"] = (
+                    sess_info.get("sessionType")
+                    or decoded.get("chatType")
+                    or entry.get("session_type", 0)
+                )
+                entry["item_id"] = str(ext.get("itemId") or entry.get("item_id", ""))
+                entry["participant_user_ids"] = list(
+                    dict.fromkeys(
+                        (entry.get("participant_user_ids") or [])
+                        + [
+                            str(ext[k]).removesuffix("@goofish")
+                            for k in ("ownerUserId", "extUserId")
+                            if ext.get(k)
+                        ]
+                    )
+                )
+                continue
+
+            # b) new_msg：{"1":"cid@goofish","2":1,"3":msgId,"4":ts}
+            meta = extract_meta_event(decoded)
+            if meta and meta.get("event") == "new_msg":
+                cid2 = meta["cid"]
+                entry = acc.setdefault(cid2, {"cid": cid2})
+                entry["last_msg_id"] = meta.get("msg_id", "")
+                entry["last_msg_ts"] = meta.get("ts", "")
 
     # 统一字段 + 填默认值
     out: list[dict[str, Any]] = []
@@ -456,6 +570,7 @@ async def collect_session_cids(session: Session, duration: float = 5.0) -> list[
                 "item_id": e.get("item_id", "") or "",
                 "last_msg_id": e.get("last_msg_id", ""),
                 "last_msg_ts": e.get("last_msg_ts", ""),
+                "unread": e.get("unread"),
                 "participant_user_ids": e.get("participant_user_ids", []),
             }
         )
