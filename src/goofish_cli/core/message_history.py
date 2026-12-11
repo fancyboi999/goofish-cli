@@ -8,6 +8,7 @@ import json
 import math
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
@@ -17,6 +18,50 @@ from goofish_cli.core.session import Session
 from goofish_cli.core.sign import generate_mid
 from goofish_cli.core.token import get_access_token
 from goofish_cli.core.ws import connect, heartbeat_loop, recv_ack, register, wait_ready
+
+_SHANGHAI_TZ = timezone(timedelta(hours=8))
+
+
+def format_timestamp_iso(ts_ms: int | None) -> str | None:
+    """将毫秒时间戳转为东八区可读 ISO-8601 字符串。"""
+    if ts_ms is None:
+        return None
+    try:
+        return datetime.fromtimestamp(ts_ms / 1000, tz=_SHANGHAI_TZ).isoformat(timespec="seconds")
+    except (ValueError, OSError, OverflowError):
+        return None
+
+
+def summarize_message(payload: Any) -> tuple[str, str, list[str]]:
+    """提取消息类型、可读摘要和图片 URL 列表，供 history 与 list-chats 共用。"""
+    if not isinstance(payload, dict):
+        return "other", str(payload or ""), []
+    text_obj = payload.get("text")
+    if isinstance(text_obj, dict) and text_obj.get("text"):
+        return "text", str(text_obj["text"]), []
+    ctype = payload.get("contentType")
+    if ctype == 2 or isinstance(payload.get("image"), dict):
+        img = payload.get("image") or {}
+        pics = img.get("pics") if isinstance(img, dict) else None
+        urls = [
+            str(p["url"])
+            for p in (pics or [])
+            if isinstance(p, dict) and p.get("url")
+        ]
+        label = "[图片]" if len(urls) <= 1 else f"[图片×{len(urls)}]"
+        return "image", label, urls
+    dx_card = payload.get("dxCard")
+    if isinstance(dx_card, dict):
+        item = dx_card.get("item") if isinstance(dx_card.get("item"), dict) else {}
+        main = item.get("main") if isinstance(item.get("main"), dict) else {}
+        ex = main.get("exContent") if isinstance(main.get("exContent"), dict) else {}
+        title = str(ex.get("title") or "").strip()
+        if title:
+            return "trade_card", title, []
+    summary = str(payload.get("summary") or "").strip()
+    if summary:
+        return "other", summary, []
+    return "other", "[非文本消息]", []
 
 
 def normalize_id(value: Any) -> str:
@@ -60,18 +105,25 @@ def parse_message(model: dict[str, Any], cid: str) -> dict[str, Any]:
     receivers = message.get("receivers") or []
     if not isinstance(sender, dict) or not isinstance(receivers, list):
         raise GoofishError("消息参加者格式无效")
-    result = {
+    created_at = timestamp(message.get("createAt"))
+    msg_kind, summary, image_urls = summarize_message(payload)
+    result: dict[str, Any] = {
         "cid": normalize_id(message.get("cid")) or cid,
         "message_id": str(message.get("messageId") or ""),
-        "created_at": timestamp(message.get("createAt")),
+        "created_at": created_at,
+        "created_at_iso": format_timestamp_iso(created_at),
         "session_type": timestamp(extension.get("sessionType")),
         "send_user_id": normalize_id(extension.get("senderUserId") or sender.get("uid")),
         "send_user_name": extension.get("reminderTitle", ""),
         "receiver_user_ids": [
             normalize_id(r.get("uid") if isinstance(r, dict) else r) for r in receivers
         ],
+        "msg_kind": msg_kind,
+        "summary": summary,
         "message": payload,
     }
+    if image_urls:
+        result["image_urls"] = image_urls
     if parse_error:
         result["parse_error"] = parse_error
     return result
