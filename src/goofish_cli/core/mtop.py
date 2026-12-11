@@ -112,7 +112,14 @@ def call(
         data={"data": data_val},
         timeout=30,
     )
-    raw = resp.json()
+    if resp.status_code != 200:
+        raise GoofishError(f"[{api}] 网关返回 HTTP {resp.status_code}")
+    try:
+        raw = resp.json()
+    except ValueError as exc:
+        raise GoofishError(f"[{api}] 响应不是有效的 JSON") from exc
+    if not isinstance(raw, dict):
+        raise GoofishError(f"[{api}] 响应格式无效（非 JSON 对象）")
     try:
         _classify_error(raw, api)
     except AuthRequiredError as e:
@@ -155,11 +162,15 @@ def _is_recoverable_auth_error(e: AuthRequiredError) -> bool:
 
 
 def _classify_error(raw: dict[str, Any], api: str) -> None:
-    """根据 ret 字段分类抛异常。成功则不抛。"""
-    ret = raw.get("ret") or []
-    ret_str = " | ".join(ret) if isinstance(ret, list) else str(ret)
-    if not ret_str or "SUCCESS" in ret_str:
+    """根据 ret 字段分类抛异常。只有明确返回 SUCCESS 业务码才放行。"""
+    if not isinstance(raw, dict):
+        raise GoofishError(f"[{api}] 响应格式无效（非 JSON 对象）")
+    ret = raw.get("ret")
+    if not isinstance(ret, list) or not ret or not all(isinstance(v, str) and v for v in ret):
+        raise GoofishError(f"[{api}] 响应缺少明确的业务状态（ret={ret!r}）", raw=raw)
+    if all(v.partition("::")[0] == "SUCCESS" for v in ret):
         return
+    ret_str = " | ".join(ret)
 
     for kw in _RISK_KEYWORDS:
         if kw in ret_str:

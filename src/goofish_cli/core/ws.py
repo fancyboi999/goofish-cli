@@ -352,7 +352,7 @@ async def collect_session_cids(session: Session, duration: float = 5.0) -> list[
     角色字段不能直接当对端，也不包含昵称和消息正文；调用方结合当前账号与
     最近消息页确认身份。itemSellerId 与 squadName 不用于对端身份推断。
     """
-    token = get_access_token(session)
+    token = await asyncio.to_thread(get_access_token, session)
     acc: dict[str, dict[str, Any]] = {}
 
     async with connect(session) as ws:
@@ -645,7 +645,7 @@ async def run_forever(
                 logger.warning(f"login refresh failed: {e}")
 
     async def _one_session() -> None:
-        token = get_access_token(session)
+        token = await asyncio.to_thread(get_access_token, session)
         async with connect(session) as ws:
             await register(ws, session, token)
             hb = asyncio.create_task(heartbeat_loop(ws))

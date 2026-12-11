@@ -12,7 +12,10 @@ import time
 from pathlib import Path
 from typing import Any
 
-from goofish_cli.core.errors import AuthRequiredError
+from filelock import FileLock, Timeout
+
+from goofish_cli.core.errors import AuthRequiredError, GoofishError
+from goofish_cli.core.local_state import atomic_write
 from goofish_cli.core.mtop import call
 from goofish_cli.core.session import Session
 
@@ -28,28 +31,31 @@ def _ttl() -> int:
         return DEFAULT_TTL
 
 
-def _load_cache(unb: str) -> str | None:
+def _load_cache(unb: str, device_id: str = "") -> str | None:
     if not TOKEN_CACHE.exists():
         return None
     try:
         raw = json.loads(TOKEN_CACHE.read_text())
     except (json.JSONDecodeError, OSError):
         return None
-    if raw.get("unb") != unb:
+    if not isinstance(raw, dict) or raw.get("unb") != unb:
+        return None
+    if device_id and raw.get("device_id") != device_id:
         return None
     if time.time() - float(raw.get("t", 0)) > _ttl():
         return None
     return raw.get("token") or None
 
 
-def _save_cache(unb: str, token: str) -> None:
-    TOKEN_CACHE.parent.mkdir(parents=True, exist_ok=True)
-    TOKEN_CACHE.write_text(json.dumps({"unb": unb, "token": token, "t": time.time()}))
-    TOKEN_CACHE.chmod(0o600)
+def _save_cache(unb: str, device_id: str, token: str) -> None:
+    atomic_write(
+        TOKEN_CACHE,
+        {"unb": unb, "device_id": device_id, "token": token, "t": time.time()},
+    )
 
 
 def get_access_token(session: Session, *, force_refresh: bool = False) -> str:
-    """取 WebSocket 用的 accessToken。
+    """取 WebSocket 用的 accessToken（按 unb + device_id 匹配并在文件锁内防并发重复签发）。
 
     优先级：环境变量 GOOFISH_IM_TOKEN > 文件缓存 > 调用 mtop 接口。
     支持注入原因：`mtop.taobao.idlemessage.pc.login.token` 风控非常敏感，
@@ -59,22 +65,31 @@ def get_access_token(session: Session, *, force_refresh: bool = False) -> str:
     if env_token:
         return env_token
     if not force_refresh:
-        cached = _load_cache(session.unb)
+        cached = _load_cache(session.unb, session.device_id)
         if cached:
             return cached
-    data = {"appKey": IM_APP_KEY, "deviceId": session.device_id}
-    raw = call(
-        session,
-        api="mtop.taobao.idlemessage.pc.login.token",
-        data=data,
-        version="1.0",
-        spm_cnt="a21ybx.im.0.0",
-    )
-    token = (raw.get("data") or {}).get("accessToken", "")
-    if not token:
-        raise AuthRequiredError(f"accessToken 获取失败：{raw.get('ret')}")
-    _save_cache(session.unb, token)
-    return token
+    TOKEN_CACHE.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with FileLock(str(TOKEN_CACHE) + ".lock", timeout=10, mode=0o600):
+            if not force_refresh:
+                cached = _load_cache(session.unb, session.device_id)
+                if cached:
+                    return cached
+            data = {"appKey": IM_APP_KEY, "deviceId": session.device_id}
+            raw = call(
+                session,
+                api="mtop.taobao.idlemessage.pc.login.token",
+                data=data,
+                version="1.0",
+                spm_cnt="a21ybx.im.0.0",
+            )
+            token = (raw.get("data") or {}).get("accessToken", "")
+            if not token:
+                raise AuthRequiredError(f"accessToken 获取失败：{raw.get('ret')}")
+            _save_cache(session.unb, session.device_id, token)
+            return token
+    except Timeout as exc:
+        raise GoofishError("IM token 缓存锁超时，请稍后重试") from exc
 
 
 def refresh_login(session: Session) -> dict[str, Any]:
