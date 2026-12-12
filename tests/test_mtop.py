@@ -78,6 +78,9 @@ def test_edit_cooldown_no_retry():
 
 
 @pytest.mark.parametrize("api,message", [
+    ("mtop.idle.pc.idleitem.edit", "发布后160秒内不能编辑"),
+    ("mtop.idle.pc.idleitem.edit", "发布后11分钟内不能编辑"),
+    ("mtop.idle.pc.idleitem.edit", "发布后十一分钟内不能编辑"),
     ("mtop.idle.pc.idleitem.edit", "不能编辑商品"),
     ("mtop.idle.pc.idleitem.edit", "发布失败，请60秒后重试"),
     ("mtop.idle.pc.idleitem.publish", "发布后60秒内不能编辑商品"),
@@ -88,3 +91,21 @@ def test_cooldown_conservative(api, message):
     with pytest.raises(GoofishError) as caught:
         _classify_error({"ret": ["FAIL::" + message]}, api)
     assert not isinstance(caught.value, EditCooldownError)
+
+
+def test_edit_may_be_resent_once_after_auth_refresh(monkeypatch):
+    from unittest.mock import Mock
+
+    from goofish_cli.core import refresh
+    from goofish_cli.core.mtop import call
+
+    session = Mock(h5_token="fake")
+    session.http.post.return_value.json.side_effect = [
+        {"ret": ["FAIL_SYS_SESSION_EXPIRED"]}, {"ret": ["SUCCESS"]},
+    ]
+    monkeypatch.setattr(refresh, "is_enabled", lambda: True)
+    monkeypatch.setattr(refresh, "refresh_cookies_via_browser", Mock(return_value=True))
+    result = call(session, "mtop.idle.pc.idleitem.edit", {"itemId": "123"})
+    assert result["ret"] == ["SUCCESS"]
+    assert session.http.post.call_count == 2
+    refresh.refresh_cookies_via_browser.assert_called_once_with(session)

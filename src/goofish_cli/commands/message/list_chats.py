@@ -12,14 +12,7 @@ from goofish_cli.core import Session, Strategy, command
 from goofish_cli.core.errors import GoofishError
 from goofish_cli.core.message_history import normalize_id, recent_messages, timestamp
 from goofish_cli.core.mtop import call
-from goofish_cli.core.ws import collect_session_cids
-
-
-def _session_type(value: Any) -> int:
-    try:
-        return int(value or 0)
-    except (ValueError, TypeError):
-        return 0  # Unknown types must survive the optional system filter.
+from goofish_cli.core.ws import collect_session_cids, normalize_session_type
 
 
 def _parse_session(item: dict[str, Any], myid: str = "") -> dict[str, Any]:
@@ -42,7 +35,7 @@ def _parse_session(item: dict[str, Any], myid: str = "") -> dict[str, Any]:
         "unread": summary.get("unread", 0),
         "last_msg": summary.get("summary", ""),
         "ts": timestamp(summary.get("ts")),
-        "session_type": _session_type(session.get("sessionType")),
+        "session_type": normalize_session_type(session.get("sessionType")),
         "item_id": str(extensions.get("itemId") or session.get("itemId") or item.get("itemId") or ""),
         "owner_user_id": normalize_id(extensions.get("ownerUserId") or session.get("ownerUserId")),
         "ext_user_id": normalize_id(extensions.get("extUserId") or session.get("extUserId")),
@@ -61,7 +54,7 @@ def _watch_record(item: dict[str, Any]) -> dict[str, Any]:
         "unread": None,
         "last_msg": "",
         "ts": timestamp(item.get("last_msg_ts")),
-        "session_type": _session_type(item.get("session_type")),
+        "session_type": normalize_session_type(item.get("session_type")),
         "owner_user_id": normalize_id(item.get("owner_user_id")),
         "ext_user_id": normalize_id(item.get("ext_user_id")),
         "participant_user_ids": item.get("participant_user_ids", []),
@@ -160,6 +153,8 @@ async def _snapshot(
                     discovered += 1
                 else:
                     records[cid]["source"] = "baseline+watch"
+                    if records[cid]["session_type"] == 0:
+                        records[cid]["session_type"] = normalize_session_type(item.get("session_type"))
                     for key in ("owner_user_id", "ext_user_id", "participant_user_ids"):
                         if item.get(key):
                             records[cid][key] = item[key]
@@ -170,7 +165,7 @@ async def _snapshot(
 
     cids = [cid for cid, row in records.items() if row["session_type"] in (0, 1)]
     for row in records.values():
-        if row["source"] == "watch" and row["session_type"] not in (0, 1):
+        if row["session_type"] not in (0, 1):
             row["metadata_status"] = "system"
     cids.sort(key=lambda cid: "watch" not in records[cid]["source"])
     if fast:

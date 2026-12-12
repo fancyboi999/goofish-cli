@@ -30,7 +30,9 @@ from goofish_cli.core.item_attributes import (
     AttributeResolutionError,
     attribute_data,
     build_labels,
+    category_identity,
     parse_attrs,
+    unwrap_recommendation,
     validate_title,
 )
 from goofish_cli.core.mtop import call
@@ -84,7 +86,7 @@ def update(
         raise GoofishError("attributes-json 必须是类目推荐或 editDetail JSON 对象") from None
     if not isinstance(attribute_source, dict):
         raise GoofishError("attributes-json 必须是 JSON 对象")
-    attribute_source = {**attribute_source, **attribute_data(attribute_source)}
+    attribute_source = unwrap_recommendation(attribute_source)
     desc_text = _resolve_desc(desc, desc_file)
     image_paths = _validate_images(images or [])
     if price is None and title is None and desc_text is None and image_paths is None and not attr and not clear_attrs:
@@ -115,12 +117,13 @@ def update(
             would["imageInfoDOList"] = [
                 {"source": str(p)} for p in image_paths
             ]
+        snapshot = attribute_data(attribute_source)
         if attr or clear_attrs:
             would["itemLabelExtList"] = _update_labels(attr, attribute_source,
-                attribute_source.get("itemLabelExtList"), clear=clear_attrs, hint=not attributes_json)
+                snapshot.get("itemLabelExtList"), clear=clear_attrs, hint=not attributes_json)
         return {
             "labels_merge_by_property_id": not clear_attrs,
-            "labels_complete": "itemLabelExtList" in attribute_source,
+            "labels_complete": "itemLabelExtList" in snapshot,
             "item_id": str(item_id),
             "dry_run": True,
             "would_overwrite": would,
@@ -148,7 +151,15 @@ def update(
             f"商品 {item_id} 当前不是在售状态（itemStatus={item_status or '缺失'}），"
             "编辑会把已下架商品重新上架；请先上架或在 App 内修改。"
         )
-    labels = _update_labels(attr, attribute_source or detail, detail.get("itemLabelExtList"), clear=clear_attrs, hint=not attributes_json) if attr or clear_attrs else None
+    labels = None
+    # Check explicit recommendations even for clear-only or unrelated field updates.
+    if attributes_json and not attr:
+        category_identity(attribute_source, detail.get("itemLabelExtList") or [], detail.get("itemCatDTO"))
+    if attr or clear_attrs:
+        labels = _update_labels(
+            attr, attribute_source or detail, detail.get("itemLabelExtList"),
+            clear=clear_attrs, hint=not attributes_json, live_category=detail.get("itemCatDTO"),
+        )
     with write_operation(session, "item.write"):
         # 图片上传放在限流检查之后：被限流/熔断拒绝时不白传。
         receipts = [media_upload(str(p)) for p in image_paths] if image_paths is not None else None
@@ -372,9 +383,9 @@ def _build_edit_payload(
 
 
 def _update_labels(attrs: list[str] | None, source: dict, existing: list[dict] | None,
-                   *, clear: bool, hint: bool) -> list[dict]:
+                   *, clear: bool, hint: bool, live_category: dict | None = None) -> list[dict]:
     try:
-        return build_labels(attrs, source, existing, clear=clear)
+        return build_labels(attrs, source, existing, clear=clear, live_category=live_category)
     except AttributeResolutionError as exc:
         if not hint:
             raise

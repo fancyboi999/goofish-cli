@@ -45,3 +45,27 @@ def test_real_pillow_transpose_when_installed(orientation):
         assert result.size == ((8, 12) if orientation >= 5 else (12, 8))
         assert result.getexif().get(274, 1) == 1
     assert orient_jpeg(corrected) == corrected
+
+
+@pytest.mark.parametrize("content", [b"PNG original", b"RIFF WEBP", b"\xff\xd8fake jpeg"])
+def test_upload_streams_original_without_pillow(tmp_path, monkeypatch, content):
+    from contextlib import nullcontext
+
+    from goofish_cli.commands.media import upload as media
+
+    monkeypatch.setitem(sys.modules, "PIL", None)
+    source = tmp_path / "photo.jpg"
+    source.write_bytes(content)
+
+    def post(*args, files, **kwargs):
+        stream = files["file"][1]
+        assert stream.fileno() >= 0
+        assert stream.read() == content
+        response = Mock()
+        response.json.return_value = {"success": True, "object": {
+            "url": "https://img.alicdn.com/example.jpg", "pix": "10x10"}}
+        return response
+
+    monkeypatch.setattr(media.Session, "load", lambda: SimpleNamespace(http=SimpleNamespace(post=post)))
+    monkeypatch.setattr(media, "write_operation", lambda *args: nullcontext())
+    assert media.upload(str(source))["width"] == 10

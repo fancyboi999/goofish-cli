@@ -50,7 +50,8 @@ def test_normalize_and_merge():
     assert named == build_labels(["1:2"], OPTIONS, OLD)
     assert named[0] == OLD[1]
     assert named[1] == OLD[2]
-    assert named[2] == {**SELECTED, "labelId": "42"}
+    assert named[2] == SELECTED
+    assert build_labels(["1:3"], OPTIONS, OLD)[-1] == OLD[0]
     assert before == OLD
     assert build_labels(None, existing=OLD) == OLD
     assert build_labels(None, existing=OLD, clear=True) == [OLD[2]]
@@ -139,7 +140,7 @@ def test_publish_category_and_defaults(monkeypatch):
         assert build_labels(["1:2"], source, include_category=True) == [CATEGORY_LABEL, SELECTED]
         assert build_labels(None, source, include_category=True) == []
     receipt = {"url": "https://img.alicdn.com/fake.jpg", "width": 1, "height": 1}
-    result = pub.publish("标题", "描述", price=1, category_json=json.dumps(CAT),
+    result = pub.publish("标题", "描述", price=1, category_json=json.dumps({**CAT, "raw": None}),
                          images_json=json.dumps([receipt]), dry_run=True)
     assert result["itemLabelExtList"] == []
 
@@ -166,10 +167,60 @@ def test_unknown_update_names_explain_attributes_json(monkeypatch):
 
 def test_clear_retains_category_and_existing_extras():
     result = build_labels(["1:2"], OPTIONS, OLD, clear=True)
-    assert result == [OLD[2], {**SELECTED, "labelId": "42"}]
+    assert result == [OLD[2], SELECTED]
 
 
 def test_category_from_editdetail_dto():
     source = {"itemCatDTO": {"channelCatId": "30", "catName": "其他分类"},
               "itemLabelExtList": OLD}
-    assert build_labels(["1:3"], source, OLD)[-1]["channelCateId"] == "30"
+    with pytest.raises(GoofishError, match="类目不匹配"):
+        build_labels(["1:3"], source, OLD)
+
+
+@pytest.mark.parametrize("category", [
+    {"channel_cat_id": "126856282", "cat_id": "50025387"},
+    {"categoryPredictResult": {"channelCatId": 126856282}},
+    {"channel_cat_id": "126856277", "cat_id": "999"},
+])
+@pytest.mark.parametrize("attr", [["1:2"], None])
+def test_update_rejects_incompatible_category_before_upload(monkeypatch, tmp_path, category, attr):
+    detail = {"itemStatus": "0", "itemCatDTO": {"channelCatId": "126856277", "catId": "50025387"}}
+    request = Mock(return_value={"data": detail})
+    monkeypatch.setattr(upd.Session, "load", lambda: object())
+    monkeypatch.setattr(upd, "call", request)
+    monkeypatch.setattr(upd, "media_upload", Mock(side_effect=AssertionError("upload")))
+    photo = tmp_path / "cover.jpg"
+    photo.write_bytes(b"photo")
+    source = {**category, "properties": normalize_properties(OPTIONS)}
+    with pytest.raises(GoofishError, match="类目不匹配"):
+        upd.update("123", images=[str(photo)], attr=attr, attributes_json=json.dumps(source))
+    request.assert_called_once()
+    assert request.call_args.kwargs["api"].endswith(".editDetail")
+
+
+def test_mcp_recommendation_envelope_and_tty_preview(monkeypatch, capsys):
+    import sys
+
+    from goofish_cli.core.output import Format, render
+
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    cat = {**CAT, "properties": normalize_properties(OPTIONS)}
+    wrapped = json.dumps({"ok": True, "data": cat})
+    receipt = {"url": "https://img.alicdn.com/test.jpg", "width": 1, "height": 1}
+    publish = pub.publish("标题", "描述", price=1, images_json=json.dumps([receipt]),
+                          category_json=wrapped, attr=["品牌=雅浚"], dry_run=True)
+    render(publish, Format.TABLE, ["item_id", "title", "ok"])
+    assert json.loads(capsys.readouterr().out)["itemLabelExtList"] == [CATEGORY_LABEL, SELECTED]
+    update = upd.update("123", attr=["1:2"], attributes_json=wrapped, dry_run=True)
+    render(update, Format.TABLE, ["item_id", "changed", "ok"])
+    assert json.loads(capsys.readouterr().out)["would_overwrite"]["itemLabelExtList"] == [SELECTED]
+
+
+def test_piped_default_cooldown(monkeypatch):
+    from goofish_cli.core.errors import EditCooldownError
+
+    monkeypatch.setattr(upd.Session, "load", lambda: object())
+    monkeypatch.setattr(upd, "call", Mock(side_effect=EditCooldownError("wait", raw={}, item_id="123")))
+    result = CliRunner().invoke(app, ["item", "update", "123", "--price", "1"])
+    assert result.exit_code == 75
+    assert json.loads(result.stdout)["error"]["retry_after_seconds"] == 60

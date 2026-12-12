@@ -68,25 +68,28 @@ def browser_display(headless: bool):
     if executable is None:
         yield None
         return
-    write_fd: int | None
-    read_fd, write_fd = os.pipe()
+    read_fd: int | None = None
+    write_fd: int | None = None
     process = None
     try:
-        process = subprocess.Popen(
-            [executable, "-displayfd", str(write_fd), "-screen", "0", "1280x960x24", "-nolisten", "tcp"],
-            pass_fds=(write_fd,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        os.close(write_fd)
-        write_fd = None
-        ready, _, _ = select.select([read_fd], [], [], 5)
-        number = os.read(read_fd, 64).strip() if ready else b""
-        if not number.isdigit() or process.poll() is not None:
-            raise BrowserDisplayError(_DISPLAY_HELP)
+        try:
+            read_fd, write_fd = os.pipe()
+            process = subprocess.Popen(
+                [executable, "-displayfd", str(write_fd), "-screen", "0", "1280x960x24", "-nolisten", "tcp"],
+                pass_fds=(write_fd,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            os.close(write_fd)
+            write_fd = None
+            ready, _, _ = select.select([read_fd], [], [], 5)
+            number = os.read(read_fd, 64).strip() if ready else b""
+            if not number.isdigit() or process.poll() is not None:
+                raise BrowserDisplayError(_DISPLAY_HELP)
+        except OSError as exc:
+            raise BrowserDisplayError(_DISPLAY_HELP) from exc
         yield {**os.environ, "DISPLAY": ":" + number.decode("ascii")}
-    except OSError as exc:
-        raise BrowserDisplayError(_DISPLAY_HELP) from exc
     finally:
-        os.close(read_fd)
+        if read_fd is not None:
+            os.close(read_fd)
         if write_fd is not None:
             os.close(write_fd)
         if process is not None:

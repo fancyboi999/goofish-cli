@@ -17,7 +17,12 @@ from goofish_cli.commands.media.upload import upload, validate_image_path, valid
 from goofish_cli.core import Session, Strategy, command
 from goofish_cli.core.errors import GoofishError, PartialResultError
 from goofish_cli.core.guard import watch
-from goofish_cli.core.item_attributes import build_labels, parse_attrs, validate_title
+from goofish_cli.core.item_attributes import (
+    build_labels,
+    parse_attrs,
+    unwrap_recommendation,
+    validate_title,
+)
 from goofish_cli.core.mtop import call
 from goofish_cli.core.write_operation import write_operation
 
@@ -68,6 +73,8 @@ def publish(
     paths = [validate_image_path(path) for path in images or []]
     if not 1 <= len(infos) + len(paths) <= 9:
         raise GoofishError("发布必须有 1–9 张图片，可使用本地文件或上传收据")
+    if isinstance(cat, dict):
+        cat = unwrap_recommendation(cat)
     if cat is not None:
         _category(cat)
     if loc is not None:

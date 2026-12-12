@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any
 
@@ -174,9 +175,8 @@ def _classify_error(raw: dict[str, Any], api: str, item_id: str | None = None) -
     # No verified ret code fixture is available: require edit API + explicit
     # publish/time/edit wording, rather than treating arbitrary failures as retryable.
     compact = "".join(ret_str.split())
-    if api.lower().endswith("idleitem.edit") and "发布" in compact and any(
-        term in compact for term in ("60秒", "一分钟", "1分钟")
-    ) and any(term in compact for term in ("不能编辑", "无法编辑", "不允许编辑", "不能修改", "不可编辑", "不可修改", "不支持编辑", "不允许修改", "无法修改")):
+    minute = re.search(r"(?<![\d.零一二三四五六七八九十百千])(?:60秒|[1一]分钟)", compact)
+    if api.lower().endswith("idleitem.edit") and "发布" in compact and minute and any(term in compact for term in ("不能编辑", "无法编辑", "不允许编辑", "不能修改", "不可编辑", "不可修改", "不支持编辑", "不允许修改", "无法修改")):
         raise EditCooldownError(f"[{api}] 发布后暂不可编辑；建议约 60 秒后手动重试：{ret_str}",
                                 raw=raw, item_id=item_id)
     if "ILLEGAL_REQUEST" in ret_str or "sign" in ret_str.lower():

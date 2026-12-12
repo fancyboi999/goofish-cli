@@ -22,8 +22,15 @@ class AttributeResolutionError(GoofishError):
     """A selection cannot be mapped to unambiguous property/value names and IDs."""
 
 
+def unwrap_recommendation(source: dict[str, Any]) -> dict[str, Any]:
+    if source.get("ok") is True and isinstance(source.get("data"), dict):
+        return source["data"]
+    return source
+
+
 def attribute_data(source: dict[str, Any]) -> dict[str, Any]:
     """Unwrap command raw output or an MTOP response without changing the input."""
+    source = unwrap_recommendation(source)
     raw = source.get("raw", source)
     data = raw.get("data", raw) if isinstance(raw, dict) else None
     if not isinstance(data, dict):
@@ -47,7 +54,7 @@ def normalize_properties(source: dict[str, Any]) -> list[dict[str, Any]]:
     """Accept recommendation cards, normalized options, and edit-detail labels."""
     result: dict[str, dict] = {}
     data = attribute_data(source)
-    normalized = source.get("properties")
+    normalized = unwrap_recommendation(source).get("properties")
     # editDetail also has a `properties` string; it is not an options array.
     candidates = list(normalized) if isinstance(normalized, list) else []
     candidates += [c.get("cardData") or {} for c in data.get("cardList") or [] if isinstance(c, dict)]
@@ -65,12 +72,16 @@ def normalize_properties(source: dict[str, Any]) -> list[dict[str, Any]]:
         if "required" in prop:
             entry["required"] = prop["required"] in (True, 1, "1", "true")
         values = prop.get("values", prop.get("valuesList", [])) or []
+        if not isinstance(values, list):
+            raise GoofishError("属性候选值必须是数组")
         if "valueId" in prop:
             values = [*values, prop]
         for value in values:
             if not isinstance(value, dict):
                 continue
             transport = value.get("transportData") or {}
+            if not isinstance(transport, dict):
+                raise GoofishError("属性候选值 transportData 必须是对象")
             vid = value.get("value_id", value.get("valueId"))
             if vid is None:
                 vid = transport.get("valueId")
@@ -83,26 +94,46 @@ def normalize_properties(source: dict[str, Any]) -> list[dict[str, Any]]:
     return list(result.values())
 
 
-def _category_identity(source: dict, existing: list[dict]) -> tuple[str, str]:
+def category_identity(source: dict, existing: list[dict], live: dict | None = None) -> tuple[str, str]:
+    """Resolve the channel and name, rejecting conflicts with the live DTO and labels."""
+    source = unwrap_recommendation(source)
     data = attribute_data(source)
     selected: dict[str, Any] = {}
     for card in data.get("cardList") or []:
-        body = card.get("cardData") or {}
-        if str(body.get("propertyId")) == "-10000":
-            selected = next((v for v in body.get("valuesList") or [] if str(v.get("isClicked")) == "1"), {})
+        body = card.get("cardData") if isinstance(card, dict) else None
+        if isinstance(body, dict) and str(body.get("propertyId")) == "-10000":
+            selected = next((v for v in body.get("valuesList") or []
+                             if isinstance(v, dict) and str(v.get("isClicked")) == "1"), {})
             break
-    for category in (source, data.get("itemCatDTO") or {}, selected,
-                     data.get("categoryPredictResult") or {}):
-        channel_id = category.get("channel_cat_id") or category.get("channelCatId")
-        if channel_id:
-            return str(channel_id), str(category.get("cat_name") or category.get("catName") or "")
-    existing = existing or data.get("itemLabelExtList") or []
-    channels = {str(label["channelCateId"]) for label in existing if label.get("channelCateId")}
-    if len(channels) > 1:
-        raise GoofishError("现有标签包含多个 channelCateId，无法确认类目")
-    channel_id = next(iter(channels), "")
-    category_label = next((label for label in existing if str(label.get("propertyId")) == "-10000"), {})
-    return channel_id, str(category_label.get("text") or "")
+
+    # A clicked category takes precedence over the model prediction.
+    prediction = data.get("categoryPredictResult") or {}
+    categories = (live or {}, data.get("itemCatDTO") or {}, source, data,
+                  selected if selected.get("channelCatId") else prediction)
+    channel_id = cat_id = category_name = ""
+    for category in categories:
+        if not isinstance(category, dict):
+            raise GoofishError("类目数据必须是对象")
+        channel = str(category.get("channel_cat_id") or category.get("channelCatId") or "")
+        cat = str(category.get("cat_id") or category.get("catId") or "")
+        if channel_id and channel and channel != channel_id:
+            raise GoofishError(f"类目不匹配：channelCatId {channel_id} 与 {channel}")
+        if cat_id and cat and cat != cat_id:
+            raise GoofishError(f"类目不匹配：catId {cat_id} 与 {cat}")
+        channel_id = channel_id or channel
+        cat_id = cat_id or cat
+        category_name = category_name or str(category.get("cat_name") or category.get("catName") or "")
+
+    for label in [*existing, *(data.get("itemLabelExtList") or [])]:
+        if not isinstance(label, dict):
+            raise GoofishError("属性标签必须是对象")
+        channel = str(label.get("channelCateId") or "")
+        if channel_id and channel and channel != channel_id:
+            raise GoofishError(f"标签类目不匹配：channelCateId {channel_id} 与 {channel}")
+        channel_id = channel_id or channel
+        if str(label.get("propertyId")) == "-10000":
+            category_name = category_name or str(label.get("text") or "")
+    return channel_id, category_name
 
 
 def _label(pid: str, property_name: str, vid: str, value_name: str,
@@ -130,14 +161,16 @@ def parse_attrs(attrs: list[str] | None) -> list[tuple[str, str, bool]]:
 
 def build_labels(attrs: list[str] | None, source: dict | None = None,
                  existing: list[dict] | None = None, *, clear: bool = False,
-                 include_category: bool = False) -> list[dict]:
+                 include_category: bool = False, live_category: dict | None = None) -> list[dict]:
     source = source or {}
     existing = existing or []
+    selections = parse_attrs(attrs)
+    if not selections:
+        return [deepcopy(x) for x in existing if not clear or str(x.get("propertyId")) == "-10000"]
+    channel_id, category_name = category_identity(source, existing, live_category)
     properties = normalize_properties(source)
     # Existing values remain resolvable even if omitted from recommendation options.
     properties = normalize_properties({"properties": properties, "itemLabelExtList": existing})
-    selections = parse_attrs(attrs)
-    channel_id, category_name = _category_identity(source, existing) if selections else ("", "")
     replacements: dict[str, dict] = {}
     for key, value, by_name in selections:
         matches = [p for p in properties if p["property_name" if by_name else "property_id"] == key]
@@ -153,12 +186,14 @@ def build_labels(attrs: list[str] | None, source: dict | None = None,
         if pid in replacements:
             raise GoofishError(f"同一属性不能重复选择：{pid}")
         template = next((x for x in existing if str(x.get("propertyId")) == pid), {})
-        label = deepcopy(template)  # Preserve labelId and other editDetail extras.
-        label.update(_label(pid, prop["property_name"], vid, options[0]["value_name"], channel_id))
+        label = deepcopy(template)
+        if str(template.get("valueId")) != vid:
+            label.pop("labelId", None)
+            label.update(_label(pid, prop["property_name"], vid, options[0]["value_name"], channel_id))
         replacements[pid] = label
     result = [deepcopy(x) for x in existing
               if str(x.get("propertyId")) not in replacements
               and (not clear or str(x.get("propertyId")) == "-10000")]
-    if include_category and selections and category_name and not any(str(x.get("propertyId")) == "-10000" for x in result):
+    if include_category and category_name and not any(str(x.get("propertyId")) == "-10000" for x in result):
         result.insert(0, _label("-10000", "分类", channel_id, category_name, channel_id, clicked="0"))
     return result + list(replacements.values())

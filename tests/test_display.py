@@ -23,7 +23,8 @@ def test_display_decision(monkeypatch, platform, headless, display, wayland, nee
             browser._display_executable(headless)
 
 
-def test_managed_display_cleanup(monkeypatch):
+@pytest.mark.parametrize("error", [RuntimeError, PermissionError])
+def test_managed_display_cleanup(monkeypatch, error):
     monkeypatch.setattr(browser, "_display_executable", lambda headless: "/fake/Xvfb")
     monkeypatch.setenv("DISPLAY", "original")
     process = Mock()
@@ -34,10 +35,10 @@ def test_managed_display_cleanup(monkeypatch):
     monkeypatch.setattr(browser.os, "close", closed.append)
     monkeypatch.setattr(browser.os, "read", lambda *a: b"99\n")
     monkeypatch.setattr(browser.select, "select", lambda *a: ([100], [], []))
-    with pytest.raises(RuntimeError), browser.browser_display(False) as env:
+    with pytest.raises(error, match="browser failed"), browser.browser_display(False) as env:
         assert env["DISPLAY"] == ":99"
         assert browser.os.environ["DISPLAY"] == "original"
-        raise RuntimeError("browser failed")
+        raise error("browser failed")
     assert closed == [101, 100]
     process.terminate.assert_called_once()
     process.wait.assert_called_once()

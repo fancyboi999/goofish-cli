@@ -45,13 +45,26 @@ async def test_new_optional_schemas():
         schema = tools[name].inputSchema
         assert set(params) <= schema["properties"].keys()
         assert not set(params) & set(schema.get("required", []))
+        for param in params:
+            field = schema["properties"][param]
+            if param == "attr":
+                assert {"type": "array", "items": {"type": "string"}} in field["anyOf"]
+            elif param == "attributes_json":
+                assert field["type"] == "string" and field["default"] == ""
+            else:
+                assert field["type"] == "boolean" and field["default"] is False
 
 
-async def test_structured_cooldown_envelope(monkeypatch):
-    from goofish_cli.core.errors import EditCooldownError
+@pytest.fixture
+def inline_tools(monkeypatch):
     async def inline(func, **kwargs):
         return func(**kwargs)
     monkeypatch.setattr(mcp_server.asyncio, "to_thread", inline)
+
+
+async def test_structured_cooldown_envelope(monkeypatch, inline_tools):
+    from goofish_cli.core.errors import EditCooldownError
+
     handlers = {}
     def register(**kwargs):
         def wrap(fn):
@@ -66,3 +79,12 @@ async def test_structured_cooldown_envelope(monkeypatch):
     assert result["error"]["retry_after_seconds"] == 60
     assert result["error"]["item_id"] == "123"
     assert result["ok"] is False
+
+
+async def test_legacy_update_dry_run(inline_tools):
+    mcp_server._register_all()
+    _, result = await mcp_server.mcp.call_tool(
+        "item_update", {"item_id": "123", "price": 1, "dry_run": True}
+    )
+    assert result["ok"]
+    assert result["data"]["would_overwrite"] == {"itemPriceDTO": {"priceInCent": "100"}}
