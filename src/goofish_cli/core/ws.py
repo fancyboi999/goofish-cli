@@ -424,12 +424,16 @@ async def collect_session_cids(session: Session, duration: float = 5.0) -> list[
                             or decoded.get("chatType")
                             or entry.get("session_type", 0)
                         )
-                        entry["item_id"] = str(ext.get("itemId") or entry.get("item_id", ""))
+                        entry["item_id"] = str(ext.get("itemId") or sess_info.get("itemId") or entry.get("item_id", ""))
+                        for field, key in (("owner_user_id", "ownerUserId"), ("ext_user_id", "extUserId")):
+                            value = ext.get(key) or sess_info.get(key)
+                            if value:
+                                entry[field] = str(value).removesuffix("@goofish")
                         entry["participant_user_ids"] = list(
                             dict.fromkeys(
-                                str(ext[k]).removesuffix("@goofish")
-                                for k in ("ownerUserId", "extUserId")
-                                if ext.get(k)
+                                str(entry[k]).removesuffix("@goofish")
+                                for k in ("owner_user_id", "ext_user_id")
+                                if entry.get(k)
                             )
                         )
                         continue
@@ -457,6 +461,9 @@ async def collect_session_cids(session: Session, duration: float = 5.0) -> list[
                 "last_msg_id": e.get("last_msg_id", ""),
                 "last_msg_ts": e.get("last_msg_ts", ""),
                 "participant_user_ids": e.get("participant_user_ids", []),
+                "owner_user_id": e.get("owner_user_id", ""),
+                "ext_user_id": e.get("ext_user_id", ""),
+                "role": "unknown",  # ownerUserId does not establish seller identity.
             }
         )
     return out

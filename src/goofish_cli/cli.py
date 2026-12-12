@@ -82,6 +82,8 @@ def _wrap(cmd: Command):
             typer.secho(f"[{e.error.get('error_type', 'PartialResultError')}] {e}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=e.exit_code) from e
         except GoofishError as e:
+            if hasattr(e, "details") and fmt == Format.JSON:
+                render({"ok": False, "error": e.details, "message": str(e)}, fmt=fmt)
             typer.secho(f"[{type(e).__name__}] {e}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=e.exit_code) from e
         except Exception as e:  # noqa: BLE001

@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import mimetypes
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+
+from loguru import logger
 
 from goofish_cli.core import Session, Strategy, command
 from goofish_cli.core.errors import GoofishError, RiskControlError
@@ -12,6 +15,25 @@ from goofish_cli.core.session import USER_AGENT
 from goofish_cli.core.write_operation import write_operation
 
 UPLOAD_URL = "https://stream-upload.goofish.com/api/upload.api"
+
+
+def orient_jpeg(content: bytes) -> bytes:
+    """Optional Pillow: leave non-JPEG, unoriented and unreadable images byte-identical."""
+    if not content.startswith(b"\xff\xd8"):
+        return content
+    try:
+        from PIL import Image, ImageOps  # type: ignore[import-not-found]
+        with Image.open(BytesIO(content)) as image:
+            if image.format != "JPEG" or image.getexif().get(274) not in range(2, 9):
+                return content
+            oriented = ImageOps.exif_transpose(image)
+            output = BytesIO()
+            oriented.save(output, format="JPEG", quality=95, exif=oriented.getexif().tobytes(),
+                          icc_profile=image.info.get("icc_profile"))
+            return output.getvalue()
+    except (ImportError, OSError, ValueError, SyntaxError):
+        logger.debug("EXIF auto-orientation unavailable; uploading original image bytes")
+        return content
 
 
 def validate_image_path(path: str) -> Path:
@@ -52,7 +74,7 @@ def upload(path: str) -> dict[str, Any]:
     headers = {"accept": "*/*", "origin": "https://www.goofish.com", "referer": "https://www.goofish.com/", "user-agent": USER_AGENT}
     params = {"floderId": "0", "appkey": "xy_chat", "_input_charset": "utf-8"}
     try:
-        with source.open("rb") as stream, write_operation(session, "media.write"):
+        with BytesIO(orient_jpeg(source.read_bytes())) as stream, write_operation(session, "media.write"):
             resp = session.http.post(UPLOAD_URL, headers=headers, params=params,
                                      files={"file": (source.name, stream, mimetypes.guess_type(str(source))[0])}, timeout=60)
             resp.raise_for_status()

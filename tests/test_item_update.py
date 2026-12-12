@@ -214,7 +214,7 @@ def test_lead_item_both_paths_rejected(monkeypatch, tmp_path):
 
 
 def test_title_too_long_rejected():
-    with pytest.raises(GoofishError, match="30"):
+    with pytest.raises(GoofishError, match="62"):
         update("1104168284060", title="字" * 31)
 
 
