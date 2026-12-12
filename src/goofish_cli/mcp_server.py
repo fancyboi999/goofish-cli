@@ -62,7 +62,8 @@ def _register_one(cmd) -> None:
         except PartialResultError as e:
             return {"ok": False, "data": e.data, "error": e.error, "message": str(e)}
         except GoofishError as e:
-            return {"ok": False, "error_type": type(e).__name__, "message": str(e)}
+            return {"ok": False, "error_type": type(e).__name__, "message": str(e),
+                    **({"error": e.details} if hasattr(e, "details") else {})}
 
     handler.__name__ = tool_name
     handler.__doc__ = doc

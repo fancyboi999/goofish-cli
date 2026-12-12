@@ -22,16 +22,20 @@
 from __future__ import annotations
 
 import os
+import select
 import shutil
+import subprocess
+import sys
 import tempfile
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any
 
 from loguru import logger
 
 from goofish_cli.core.cookie_types import CookieRecord
+from goofish_cli.core.errors import BrowserDisplayError
 from goofish_cli.core.session import Session
 
 PROFILES_PARENT = Path.home() / ".goofish-cli" / "profiles"
@@ -40,6 +44,61 @@ PROFILES_PARENT = Path.home() / ".goofish-cli" / "profiles"
 # 仅用于 legacy flat dict 格式（无 domain 信息时）的窄映射兜底。
 # 有 domain 的 records 直接用其 domain，不再广播。
 _TAOBAO_COOKIE_NAMES = {"_m_h5_tk", "_m_h5_tk_enc", "x5sec", "sgcookie", "cookie2", "_tb_token_"}
+
+
+_DISPLAY_HELP = (
+    "Linux 无可用显示器：请安装 xvfb，或使用 xvfb-run 启动命令，"
+    "或设置 GOOFISH_HEADLESS=1（headless 可能触发平台风控）。"
+)
+
+
+def _display_executable(headless: bool) -> str | None:
+    if headless or sys.platform != "linux" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        return None
+    executable = shutil.which("Xvfb")
+    if not executable:
+        raise BrowserDisplayError(_DISPLAY_HELP)
+    return executable
+
+
+@contextmanager
+def browser_display(headless: bool):
+    """Xvfb allocates a free display via -displayfd; never mutate process-global env."""
+    executable = _display_executable(headless)
+    if executable is None:
+        yield None
+        return
+    read_fd: int | None = None
+    write_fd: int | None = None
+    process = None
+    try:
+        try:
+            read_fd, write_fd = os.pipe()
+            process = subprocess.Popen(
+                [executable, "-displayfd", str(write_fd), "-screen", "0", "1280x960x24", "-nolisten", "tcp"],
+                pass_fds=(write_fd,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            os.close(write_fd)
+            write_fd = None
+            ready, _, _ = select.select([read_fd], [], [], 5)
+            number = os.read(read_fd, 64).strip() if ready else b""
+            if not number.isdigit() or process.poll() is not None:
+                raise BrowserDisplayError(_DISPLAY_HELP)
+        except OSError as exc:
+            raise BrowserDisplayError(_DISPLAY_HELP) from exc
+        yield {**os.environ, "DISPLAY": ":" + number.decode("ascii")}
+    finally:
+        if read_fd is not None:
+            os.close(read_fd)
+        if write_fd is not None:
+            os.close(write_fd)
+        if process is not None:
+            process.terminate()
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
 
 
 def _legacy_domain(name: str) -> str:
@@ -125,46 +184,48 @@ async def goofish_page(
         # 默认 headful。CI 用户显式 GOOFISH_HEADLESS=1 切回（可能触发风控）。
         headless = os.environ.get("GOOFISH_HEADLESS") == "1"
 
-    profiles_parent = PROFILES_PARENT
-    if cookies is None:
-        cookies = _load_cookies_from_session()
-    pw_cookies = _cookies_to_playwright(cookies)
+    with browser_display(headless) as display_env:
+        profiles_parent = PROFILES_PARENT
+        if cookies is None:
+            cookies = _load_cookies_from_session()
+        pw_cookies = _cookies_to_playwright(cookies)
 
-    profiles_parent.mkdir(parents=True, exist_ok=True)
-    # 登录态解析失败时不创建 profile；成功后每次调用独立目录，避开 SingletonLock。
-    profile_dir = Path(tempfile.mkdtemp(prefix="chrome-", dir=str(profiles_parent)))
-    try:
-        async with async_playwright() as pw:
-            context = await pw.chromium.launch_persistent_context(
-                user_data_dir=str(profile_dir),
-                channel="chrome",
-                headless=headless,
-                viewport={"width": viewport[0], "height": viewport[1]},
-                locale="zh-CN",
-                timezone_id="Asia/Shanghai",
-                args=[
-                    "--disable-blink-features=AutomationControlled",
-                    "--no-default-browser-check",
-                    "--no-first-run",
-                ],
-            )
-            try:
-                await context.add_cookies(pw_cookies)
-            except Exception as e:  # noqa: BLE001
-                logger.warning(f"注入 cookie 失败：{e}")
+        profiles_parent.mkdir(parents=True, exist_ok=True)
+        # 登录态解析失败时不创建 profile；成功后每次调用独立目录，避开 SingletonLock。
+        profile_dir = Path(tempfile.mkdtemp(prefix="chrome-", dir=str(profiles_parent)))
+        try:
+            async with async_playwright() as pw:
+                context = await pw.chromium.launch_persistent_context(
+                    user_data_dir=str(profile_dir),
+                    channel="chrome",
+                    headless=headless,
+                    **({"env": display_env} if display_env is not None else {}),
+                    viewport={"width": viewport[0], "height": viewport[1]},
+                    locale="zh-CN",
+                    timezone_id="Asia/Shanghai",
+                    args=[
+                        "--disable-blink-features=AutomationControlled",
+                        "--no-default-browser-check",
+                        "--no-first-run",
+                    ],
+                )
+                try:
+                    await context.add_cookies(pw_cookies)
+                except Exception as e:  # noqa: BLE001
+                    logger.warning(f"注入 cookie 失败：{e}")
 
-            page = context.pages[0] if context.pages else await context.new_page()
-            # 隐藏 webdriver 特征（CDP 检测 cookie 外的最后一道门）
-            await page.add_init_script(
-                "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
-            )
-            try:
-                yield page
-            finally:
-                await context.close()
-    finally:
-        # 清理 tmp profile。忽略错误（进程被 kill 时残留目录由用户手动清 ~/.goofish-cli/profiles/）
-        shutil.rmtree(profile_dir, ignore_errors=True)
+                page = context.pages[0] if context.pages else await context.new_page()
+                # 隐藏 webdriver 特征（CDP 检测 cookie 外的最后一道门）
+                await page.add_init_script(
+                    "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
+                )
+                try:
+                    yield page
+                finally:
+                    await context.close()
+        finally:
+            # 清理 tmp profile。忽略错误（进程被 kill 时残留目录由用户手动清 ~/.goofish-cli/profiles/）
+            shutil.rmtree(profile_dir, ignore_errors=True)
 
 
 async def auto_scroll(page: Any, times: int = 2, pause_ms: int = 800) -> None:

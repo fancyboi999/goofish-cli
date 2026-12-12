@@ -59,3 +59,16 @@ class PartialResultError(GoofishError):
         self.data = data
         self.error = error
         self.exit_code = exit_code
+
+
+class EditCooldownError(RateLimitedError):
+    """Explicit post-publish edit rejection; caller decides whether to retry."""
+
+    def __init__(self, message: str, *, raw: dict, item_id: str | None = None):
+        super().__init__(message, raw=raw)
+        self.details = {"code": "ITEM_EDIT_COOLDOWN", "retryable": True,
+                        "retry_after_seconds": 60, "item_id": item_id}
+
+
+class BrowserDisplayError(GoofishError):
+    """Headed browser has no usable display; preserve actionable refresh errors."""

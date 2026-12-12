@@ -12,7 +12,7 @@ from goofish_cli.core import Session, Strategy, command
 from goofish_cli.core.errors import GoofishError
 from goofish_cli.core.message_history import normalize_id, recent_messages, timestamp
 from goofish_cli.core.mtop import call
-from goofish_cli.core.ws import collect_session_cids
+from goofish_cli.core.ws import collect_session_cids, normalize_session_type
 
 
 def _parse_session(item: dict[str, Any], myid: str = "") -> dict[str, Any]:
@@ -26,6 +26,7 @@ def _parse_session(item: dict[str, Any], myid: str = "") -> dict[str, Any]:
             if p.get("userId") and normalize_id(p["userId"]) != myid
         }
         user_info = next(iter(peers.values())) if len(peers) == 1 else {}
+    extensions = session.get("extensions") or {}
     summary = (item.get("message") or {}).get("summary") or {}
     return {
         "session_id": normalize_id(session.get("sessionId")),
@@ -34,8 +35,11 @@ def _parse_session(item: dict[str, Any], myid: str = "") -> dict[str, Any]:
         "unread": summary.get("unread", 0),
         "last_msg": summary.get("summary", ""),
         "ts": timestamp(summary.get("ts")),
-        "session_type": session.get("sessionType", 0),
-        "item_id": "",
+        "session_type": normalize_session_type(session.get("sessionType")),
+        "item_id": str(extensions.get("itemId") or session.get("itemId") or item.get("itemId") or ""),
+        "owner_user_id": normalize_id(extensions.get("ownerUserId") or session.get("ownerUserId")),
+        "ext_user_id": normalize_id(extensions.get("extUserId") or session.get("extUserId")),
+        "role": "unknown",  # Session ownership is not item ownership.
         "message_id": "",
         "source": "baseline",
         "metadata_status": "http",
@@ -50,7 +54,11 @@ def _watch_record(item: dict[str, Any]) -> dict[str, Any]:
         "unread": None,
         "last_msg": "",
         "ts": timestamp(item.get("last_msg_ts")),
-        "session_type": int(item.get("session_type") or 0),
+        "session_type": normalize_session_type(item.get("session_type")),
+        "owner_user_id": normalize_id(item.get("owner_user_id")),
+        "ext_user_id": normalize_id(item.get("ext_user_id")),
+        "participant_user_ids": item.get("participant_user_ids", []),
+        "role": "unknown",
         "item_id": str(item.get("item_id") or ""),
         "message_id": str(item.get("last_msg_id") or ""),
         "source": "watch",
@@ -125,7 +133,7 @@ def _enrich(
 
 
 async def _snapshot(
-    session: Session, baseline: list[dict[str, Any]], watch_secs: float, timeout: float
+    session: Session, baseline: list[dict[str, Any]], watch_secs: float, timeout: float, fast: bool = False
 ) -> tuple[list[dict[str, Any]], int, list[dict[str, str]]]:
     records = {row["session_id"]: row for row in baseline if row["session_id"]}
     participants: dict[str, list[str]] = {}
@@ -145,6 +153,11 @@ async def _snapshot(
                     discovered += 1
                 else:
                     records[cid]["source"] = "baseline+watch"
+                    if records[cid]["session_type"] == 0:
+                        records[cid]["session_type"] = normalize_session_type(item.get("session_type"))
+                    for key in ("owner_user_id", "ext_user_id", "participant_user_ids"):
+                        if item.get(key):
+                            records[cid][key] = item[key]
                     if item.get("item_id"):
                         records[cid]["item_id"] = str(item["item_id"])
         except (TimeoutError, ConnectionClosed, OSError, InvalidHandshake) as exc:
@@ -152,9 +165,11 @@ async def _snapshot(
 
     cids = [cid for cid, row in records.items() if row["session_type"] in (0, 1)]
     for row in records.values():
-        if row["source"] == "watch" and row["session_type"] not in (0, 1):
+        if row["session_type"] not in (0, 1):
             row["metadata_status"] = "system"
     cids.sort(key=lambda cid: "watch" not in records[cid]["source"])
+    if fast:
+        return sorted(records.values(), key=lambda r: (r["ts"] or 0, r["session_id"]), reverse=True), discovered, errors
     histories, failures = await recent_messages(session, cids, timeout=timeout)
     for cid in cids:
         if cid in failures:
@@ -183,7 +198,8 @@ async def _snapshot(
     ],
 )
 def list_chats(
-    fetch_num: int = 50, watch_secs: float = 5.0, timeout: float = 30.0
+    fetch_num: int = 50, watch_secs: float = 5.0, timeout: float = 30.0,
+    fast: bool = False, exclude_system: bool = False
 ) -> dict[str, Any]:
     if (
         fetch_num < 1
@@ -206,8 +222,13 @@ def list_chats(
         raise GoofishError(f"HTTP 会话基线连接失败：{type(exc).__name__}") from None
     data = raw.get("data") or {}
     baseline = [_parse_session(item, session.unb) for item in data.get("sessions") or []]
-    rows, discovered, errors = asyncio.run(_snapshot(session, baseline, watch_secs, timeout))
+    rows, discovered, errors = asyncio.run(_snapshot(session, baseline, watch_secs, timeout, fast=fast))
+    excluded = sum(r["session_type"] not in (0, 1) for r in rows) if exclude_system else 0
+    if exclude_system:
+        rows = [r for r in rows if r["session_type"] in (0, 1)]
     return {
+        "fast": fast,
+        "excluded_system_count": excluded,
         "sessions": rows,
         "has_more": bool(data.get("hasMore")),
         "has_more_scope": "http",
@@ -217,7 +238,7 @@ def list_chats(
         "ws_enabled": watch_secs > 0,
         "enumeration_complete": False,
         "enumeration_note": "HTTP 与短时 WS 是有界会话发现，不能保证覆盖所有历史会话",
-        "metadata_complete": not errors
+        "metadata_complete": not fast and not errors
         and all(r["metadata_status"] not in ("pending", "partial", "stale") for r in rows),
         "metadata_scope": "personal_and_unclassified",
         "metadata_errors": errors,

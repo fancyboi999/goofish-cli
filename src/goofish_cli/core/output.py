@@ -96,9 +96,15 @@ def _as_rows(data: Any, columns: list[str] | None = None) -> tuple[list[str], li
     return columns or [], []
 
 
+def effective_format(fmt: Format) -> Format:
+    return Format.JSON if fmt is Format.TABLE and not sys.stdout.isatty() else fmt
+
+
 def render(data: Any, fmt: Format = Format.JSON, columns: list[str] | None = None) -> None:
-    # 非 TTY 且用户没显式指定 table → 走 json（便于管道处理）
-    if fmt is Format.TABLE and not sys.stdout.isatty():
+    fmt = effective_format(fmt)
+    if fmt is Format.TABLE and isinstance(data, dict) and data.get("dry_run") is True and (
+        "itemLabelExtList" in data or "would_overwrite" in data
+    ):
         fmt = Format.JSON
 
     if fmt is Format.JSON:

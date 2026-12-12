@@ -29,6 +29,7 @@ from typing import Any
 from loguru import logger
 
 from goofish_cli.core.cookie_types import CookieRecord
+from goofish_cli.core.errors import BrowserDisplayError
 from goofish_cli.core.session import Session, resolve_cookie_path, write_cookies_json
 
 HOME_URL = "https://www.goofish.com"
@@ -119,6 +120,8 @@ def refresh_cookies_via_browser(session: Session, *, persist: bool = True) -> bo
 
     try:
         fresh_records = asyncio.run(_refresh_async(inject))
+    except BrowserDisplayError:
+        raise
     except Exception as e:  # noqa: BLE001 — Playwright 起不来、Chrome 未装、超时等都走这里
         logger.warning(f"用 Playwright 刷 cookie 失败：{e}")
         return False

@@ -341,6 +341,13 @@ def cid_from_create_ack(ack: dict[str, Any] | None) -> str:
     return ""
 
 
+def normalize_session_type(value: Any) -> int:
+    try:
+        return int(value or 0)
+    except (ValueError, TypeError, OverflowError):
+        return 0  # Unknown types must survive the optional system filter.
+
+
 async def collect_session_cids(session: Session, duration: float = 5.0) -> list[dict[str, Any]]:
     """连 WS + /reg + ackDiff(pts=0)，收 duration 秒，返回所有 push 到的 session cid。
 
@@ -420,16 +427,20 @@ async def collect_session_cids(session: Session, duration: float = 5.0) -> list[
                         ext = sess_info.get("extensions") or {}
                         entry = acc.setdefault(cid, {"cid": cid})
                         entry["session_type"] = (
-                            sess_info.get("sessionType")
-                            or decoded.get("chatType")
+                            normalize_session_type(sess_info.get("sessionType"))
+                            or normalize_session_type(decoded.get("chatType"))
                             or entry.get("session_type", 0)
                         )
-                        entry["item_id"] = str(ext.get("itemId") or entry.get("item_id", ""))
+                        entry["item_id"] = str(ext.get("itemId") or sess_info.get("itemId") or entry.get("item_id", ""))
+                        for field, key in (("owner_user_id", "ownerUserId"), ("ext_user_id", "extUserId")):
+                            value = ext.get(key) or sess_info.get(key)
+                            if value:
+                                entry[field] = str(value).removesuffix("@goofish")
                         entry["participant_user_ids"] = list(
                             dict.fromkeys(
-                                str(ext[k]).removesuffix("@goofish")
-                                for k in ("ownerUserId", "extUserId")
-                                if ext.get(k)
+                                str(entry[k]).removesuffix("@goofish")
+                                for k in ("owner_user_id", "ext_user_id")
+                                if entry.get(k)
                             )
                         )
                         continue
@@ -452,11 +463,14 @@ async def collect_session_cids(session: Session, duration: float = 5.0) -> list[
         out.append(
             {
                 "cid": cid,
-                "session_type": int(e.get("session_type") or 0),
+                "session_type": normalize_session_type(e.get("session_type")),
                 "item_id": e.get("item_id", "") or "",
                 "last_msg_id": e.get("last_msg_id", ""),
                 "last_msg_ts": e.get("last_msg_ts", ""),
                 "participant_user_ids": e.get("participant_user_ids", []),
+                "owner_user_id": e.get("owner_user_id", ""),
+                "ext_user_id": e.get("ext_user_id", ""),
+                "role": "unknown",  # ownerUserId does not establish seller identity.
             }
         )
     return out

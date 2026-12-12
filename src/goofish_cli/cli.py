@@ -11,7 +11,7 @@ from typer.core import TyperCommand
 
 from goofish_cli.core import GoofishError, iter_commands
 from goofish_cli.core.errors import PartialResultError
-from goofish_cli.core.output import Format, render
+from goofish_cli.core.output import Format, effective_format, render
 from goofish_cli.core.registry import Command, discover
 from goofish_cli.sandbox.cli import app as sandbox_app
 
@@ -74,7 +74,7 @@ def _wrap(cmd: Command):
 
     @functools.wraps(cmd.func)
     def wrapper(**kwargs):
-        fmt = Format(kwargs.pop("format"))
+        fmt = effective_format(Format(kwargs.pop("format")))
         try:
             result = cmd.func(**kwargs)
         except PartialResultError as e:
@@ -82,6 +82,8 @@ def _wrap(cmd: Command):
             typer.secho(f"[{e.error.get('error_type', 'PartialResultError')}] {e}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=e.exit_code) from e
         except GoofishError as e:
+            if hasattr(e, "details") and fmt == Format.JSON:
+                render({"ok": False, "error": e.details, "message": str(e)}, fmt=fmt)
             typer.secho(f"[{type(e).__name__}] {e}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=e.exit_code) from e
         except Exception as e:  # noqa: BLE001

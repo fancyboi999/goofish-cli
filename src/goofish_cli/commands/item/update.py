@@ -9,7 +9,7 @@
 原样回传再覆写传入字段，其余字段保持服务端当前值，
 避免只改一个字段时意外破坏标题/图片/类目/地址。
 
-字段约束：标题 ≤ 30 字、描述 ≤ 1500 字（超长直接报错，不静默截断）；
+字段约束：标题 ≤ 60 GBK 字节、描述 ≤ 1500 字（超长直接报错，不静默截断）；
 图片 1~9 张，png/jpg/webp，先经 media upload 拿收据再按顺序写入
 imageInfoDOList（第一个 = 首图 major=true）。
 --dry-run 不发任何请求（不拉详情、不上传），只展示将要覆写的差异字段。
@@ -26,6 +26,15 @@ from goofish_cli.commands.item.publish import _money
 from goofish_cli.commands.media.upload import upload as media_upload
 from goofish_cli.core import Session, Strategy, command
 from goofish_cli.core.errors import GoofishError
+from goofish_cli.core.item_attributes import (
+    AttributeResolutionError,
+    attribute_data,
+    build_labels,
+    category_identity,
+    parse_attrs,
+    unwrap_recommendation,
+    validate_title,
+)
 from goofish_cli.core.mtop import call
 from goofish_cli.core.write_operation import write_operation
 
@@ -36,7 +45,6 @@ _SCENE_FIELDS = {
     "publishScene": "pcMainPublish",
 }
 
-_TITLE_MAX_LEN = 30
 _DESC_MAX_LEN = 1500
 _IMAGES_MIN = 1
 _IMAGES_MAX = 9
@@ -67,13 +75,24 @@ def update(
     desc_file: str | None = None,
     images: Annotated[list[str] | None, typer.Option(help="1~9 张：--images a.png b.jpg；也支持重复 --images")] = None,
     dry_run: bool = False,
+    attr: Annotated[list[str] | None, typer.Option(help="重复 --attr 品牌=雅浚 或 propertyId:valueId；按属性 ID 合并")] = None,
+    clear_attrs: Annotated[bool, typer.Option(help="清空旧属性后应用 --attr，保留分类标签")] = False,
+    attributes_json: Annotated[str, typer.Option(help="goofish category recommend 输出的 JSON；用于解析新属性值")] = "",
 ) -> dict[str, Any]:
+    parse_attrs(attr)
+    try:
+        attribute_source = json.loads(attributes_json) if attributes_json else {}
+    except ValueError:
+        raise GoofishError("attributes-json 必须是类目推荐或 editDetail JSON 对象") from None
+    if not isinstance(attribute_source, dict):
+        raise GoofishError("attributes-json 必须是 JSON 对象")
+    attribute_source = unwrap_recommendation(attribute_source)
     desc_text = _resolve_desc(desc, desc_file)
     image_paths = _validate_images(images or [])
-    if price is None and title is None and desc_text is None and image_paths is None:
-        raise GoofishError("必须至少提供 --price / --title / --desc(--desc-file) / --images 之一")
-    if title is not None and len(title) > _TITLE_MAX_LEN:
-        raise GoofishError(f"标题最长 {_TITLE_MAX_LEN} 字（当前 {len(title)} 字），不做静默截断")
+    if price is None and title is None and desc_text is None and image_paths is None and not attr and not clear_attrs:
+        raise GoofishError("必须至少提供 --price / --title / --desc(--desc-file) / --images / --attr / --clear-attrs 之一")
+    if title is not None:
+        validate_title(title)
     if desc_text is not None and len(desc_text) > _DESC_MAX_LEN:
         raise GoofishError(f"描述最长 {_DESC_MAX_LEN} 字（当前 {len(desc_text)} 字），不做静默截断")
     if price is not None and price <= 0:
@@ -98,7 +117,13 @@ def update(
             would["imageInfoDOList"] = [
                 {"source": str(p)} for p in image_paths
             ]
+        snapshot = attribute_data(attribute_source)
+        if attr or clear_attrs:
+            would["itemLabelExtList"] = _update_labels(attr, attribute_source,
+                snapshot.get("itemLabelExtList"), clear=clear_attrs, hint=not attributes_json)
         return {
+            "labels_merge_by_property_id": not clear_attrs,
+            "labels_complete": "itemLabelExtList" in snapshot,
             "item_id": str(item_id),
             "dry_run": True,
             "would_overwrite": would,
@@ -126,6 +151,15 @@ def update(
             f"商品 {item_id} 当前不是在售状态（itemStatus={item_status or '缺失'}），"
             "编辑会把已下架商品重新上架；请先上架或在 App 内修改。"
         )
+    labels = None
+    # Check explicit recommendations even for clear-only or unrelated field updates.
+    if attributes_json and not attr:
+        category_identity(attribute_source, detail.get("itemLabelExtList") or [], detail.get("itemCatDTO"))
+    if attr or clear_attrs:
+        labels = _update_labels(
+            attr, attribute_source or detail, detail.get("itemLabelExtList"),
+            clear=clear_attrs, hint=not attributes_json, live_category=detail.get("itemCatDTO"),
+        )
     with write_operation(session, "item.write"):
         # 图片上传放在限流检查之后：被限流/熔断拒绝时不白传。
         receipts = [media_upload(str(p)) for p in image_paths] if image_paths is not None else None
@@ -136,6 +170,7 @@ def update(
             title=title,
             desc=desc_text,
             image_receipts=receipts,
+            labels=labels,
         )
         try:
             raw = call(
@@ -192,6 +227,8 @@ def update(
             "old": int(old_cents) / 100 if old_cents.isdigit() else old_cents,
             "new": price,
         }
+    if labels is not None:
+        changed["labels"] = {"old": detail.get("itemLabelExtList", []), "new": labels}
     if receipts is not None:
         changed["images"] = {
             "old": [img.get("url") for img in old_images],
@@ -310,10 +347,13 @@ def _build_edit_payload(
     title: str | None = None,
     desc: str | None = None,
     image_receipts: list[dict[str, Any]] | None = None,
+    labels: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """从 editDetail 全量构造 edit 请求体：除传入字段外逐字段保持原值。"""
     data = json.loads(json.dumps(detail))
     data["itemId"] = str(item_id)
+    if labels is not None:
+        data["itemLabelExtList"] = labels
     if title is not None or desc is not None:
         data["itemTextDTO"] = _sync_item_text(
             data.get("itemTextDTO") or {}, title=title, desc=desc,
@@ -340,3 +380,13 @@ def _build_edit_payload(
     data.setdefault("uniqueCode", str(time.time_ns() // 1000))
     data.update(_SCENE_FIELDS)
     return data
+
+
+def _update_labels(attrs: list[str] | None, source: dict, existing: list[dict] | None,
+                   *, clear: bool, hint: bool, live_category: dict | None = None) -> list[dict]:
+    try:
+        return build_labels(attrs, source, existing, clear=clear, live_category=live_category)
+    except AttributeResolutionError as exc:
+        if not hint:
+            raise
+        raise GoofishError(f"{exc}；请将 goofish category recommend 的输出通过 --attributes-json 传入") from exc

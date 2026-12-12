@@ -7,7 +7,9 @@
 import json
 import time
 from decimal import Decimal, InvalidOperation
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
+
+import typer
 
 from goofish_cli.commands.category.recommend import recommend
 from goofish_cli.commands.location.default import default as get_default_location
@@ -15,6 +17,12 @@ from goofish_cli.commands.media.upload import upload, validate_image_path, valid
 from goofish_cli.core import Session, Strategy, command
 from goofish_cli.core.errors import GoofishError, PartialResultError
 from goofish_cli.core.guard import watch
+from goofish_cli.core.item_attributes import (
+    build_labels,
+    parse_attrs,
+    unwrap_recommendation,
+    validate_title,
+)
 from goofish_cli.core.mtop import call
 from goofish_cli.core.write_operation import write_operation
 
@@ -41,10 +49,14 @@ def publish(
     images_json: str = "[]",
     category_json: str = "",
     location_json: str = "",
+    attr: Annotated[list[str] | None, typer.Option(help="重复 --attr 品牌=雅浚 或 propertyId:valueId；名称用 category-json 解析")] = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     # 所有确定性的输入错误在任何上传或经营提交前拒绝。
     if not title.strip() or not desc.strip():
         raise GoofishError("标题和描述不能为空")
+    validate_title(title)
+    parse_attrs(attr)
     _money(price)
     _money(post_price)
     if original_price is not None:
@@ -61,10 +73,18 @@ def publish(
     paths = [validate_image_path(path) for path in images or []]
     if not 1 <= len(infos) + len(paths) <= 9:
         raise GoofishError("发布必须有 1–9 张图片，可使用本地文件或上传收据")
+    if isinstance(cat, dict):
+        cat = unwrap_recommendation(cat)
     if cat is not None:
         _category(cat)
     if loc is not None:
         _address(loc)
+    labels = build_labels(attr, cat, include_category=True) if cat is not None else None
+    if dry_run:
+        if labels is None:
+            labels = build_labels(attr, include_category=True)
+        return {"dry_run": True, "itemLabelExtList": labels, "images": infos,
+                "image_paths": [str(p) for p in paths], "category": cat, "ok": None}
     session = Session.load()
     stage = "upload"
     attempted = False
@@ -74,6 +94,7 @@ def publish(
                 infos.append(upload(str(path)))
             stage = "category"
             cat = cat if cat is not None else recommend(title, json.dumps(infos))
+            labels = build_labels(attr, cat, include_category=True)
             stage = "location"
             loc = loc if loc is not None else get_default_location()
             _category(cat)
@@ -81,7 +102,7 @@ def publish(
             data = _build_publish_data(title=title, desc=desc, image_infos=infos, price=price,
                                        original_price=original_price, delivery=delivery,
                                        post_price=post_price, can_self_pickup=can_self_pickup,
-                                       cat_info=cat, location=loc)
+                                       cat_info=cat, location=loc, labels=labels)
             stage = "submit"
             with write_operation(session, "item.write"):
                 attempted = True
@@ -151,6 +172,7 @@ def _build_publish_data(
     can_self_pickup: bool,
     cat_info: dict[str, Any],
     location: dict[str, Any],
+    labels: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     image_do_list = [
         {
@@ -207,7 +229,7 @@ def _build_publish_data(
         "simpleItem": "true",
         "imageInfoDOList": image_do_list,
         "itemTextDTO": {"desc": desc, "title": title, "titleDescSeparate": True},
-        "itemLabelExtList": [],
+        "itemLabelExtList": labels or [],
         "itemPriceDTO": price_dto,
         "userRightsProtocols": [{"enable": False, "serviceCode": "SKILL_PLAY_NO_MIND"}],
         "itemPostFeeDTO": post_fee,

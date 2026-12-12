@@ -11,6 +11,7 @@ from typing import Any
 from goofish_cli.commands.media.upload import validate_image_receipt
 from goofish_cli.core import Session, Strategy, command
 from goofish_cli.core.errors import GoofishError
+from goofish_cli.core.item_attributes import normalize_properties
 from goofish_cli.core.mtop import call
 
 
@@ -114,4 +115,5 @@ def recommend(
         "confidence_kind": "model_score_not_calibrated_probability",
         "unique_code": unique_code,
         "raw": raw,
+        "properties": normalize_properties(data),
     }
