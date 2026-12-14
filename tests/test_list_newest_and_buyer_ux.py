@@ -230,3 +230,40 @@ def test_parse_message_adds_readable_time_card_and_image_summary():
     assert kind == "image"
     assert summary == "[图片×2]"
     assert urls == ["https://img.example/a.jpg", "https://img.example/b.jpg"]
+
+
+async def test_collect_session_cids_ignores_frames_with_non_dict_body(monkeypatch):
+    incoming: asyncio.Queue[str] = asyncio.Queue()
+
+    class FakeWS:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def send(self, payload: str):
+            frame = json.loads(payload)
+            if frame.get("lwp") == "/reg":
+                mid = frame["headers"]["mid"]
+                await incoming.put(json.dumps({"code": 200, "headers": {"mid": mid}}))
+                await incoming.put(json.dumps({"lwp": "/s/vulcan", "headers": {"mid": "v1"}, "body": [1, 2]}))
+                await incoming.put(json.dumps({"headers": {"mid": "other"}, "body": "text-body"}))
+
+        async def recv(self):
+            return await incoming.get()
+
+    monkeypatch.setattr(ws_mod, "get_access_token", lambda _s: "tok-1")
+    monkeypatch.setattr(ws_mod, "connect", lambda _s: FakeWS())
+    sess = Session(http=requests.Session(), unb="test-owner", tracknick="", device_id="dev-1")
+
+    assert await ws_mod.collect_session_cids(sess, duration=0.25) == []
+
+
+def test_summarize_message_reads_system_tip_without_markup():
+    assert summarize_message({"contentType": 14, "tip": {"tip": "你已发货"}}) == ("tip", "你已发货", [])
+    kind, summary, _ = summarize_message(
+        {"contentType": 14, "tip": {"tip": '卖出获得能量 <a href="https://example.invalid">去看看</a>'}}
+    )
+    assert (kind, summary) == ("tip", "卖出获得能量 去看看")
+    assert summarize_message({"contentType": 14, "tip": {"tip": "  "}}) == ("other", "[非文本消息]", [])

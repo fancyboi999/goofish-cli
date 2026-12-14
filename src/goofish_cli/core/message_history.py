@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import math
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta, timezone
@@ -20,6 +21,8 @@ from goofish_cli.core.token import get_access_token
 from goofish_cli.core.ws import connect, heartbeat_loop, recv_ack, register, wait_ready
 
 _SHANGHAI_TZ = timezone(timedelta(hours=8))
+# 系统提示（contentType 14）的文案可能内嵌 <a> 链接标签。
+_TAG_RE = re.compile(r"<[^>]*>")
 
 
 def format_timestamp_iso(ts_ms: int | None) -> str | None:
@@ -33,7 +36,7 @@ def format_timestamp_iso(ts_ms: int | None) -> str | None:
 
 
 def summarize_message(payload: Any) -> tuple[str, str, list[str]]:
-    """提取消息类型、可读摘要和图片 URL 列表，供 history 与 list-chats 共用。"""
+    """提取消息类型（text/image/trade_card/tip/other）、可读摘要和图片 URL 列表，供 history 与 list-chats 共用。"""
     if not isinstance(payload, dict):
         return "other", str(payload or ""), []
     text_obj = payload.get("text")
@@ -58,6 +61,10 @@ def summarize_message(payload: Any) -> tuple[str, str, list[str]]:
         title = str(ex.get("title") or "").strip()
         if title:
             return "trade_card", title, []
+    tip = payload.get("tip")
+    tip_text = _TAG_RE.sub("", str(tip.get("tip") or "")).strip() if isinstance(tip, dict) else ""
+    if tip_text:
+        return "tip", tip_text, []
     summary = str(payload.get("summary") or "").strip()
     if summary:
         return "other", summary, []

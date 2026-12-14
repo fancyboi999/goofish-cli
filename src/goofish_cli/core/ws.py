@@ -199,7 +199,7 @@ async def wait_ready(
                 f"IM 注册失败：/reg 返回 code={frame.get('code')}，未发送"
             )
         if ack_diff_mid and frame_mid == ack_diff_mid and frame.get("code") != 200:
-            logger.debug("ackDiff rejected with code=%s (non-fatal)", frame.get("code"))
+            logger.debug("ackDiff rejected with code={} (non-fatal)", frame.get("code"))
 
         with suppress(Exception):
             await ws.send(json.dumps(build_ack(frame)))
@@ -498,7 +498,7 @@ async def collect_session_cids(
                             entry["participant_user_ids"] = merged_p
                     else:
                         logger.debug(
-                            "listNewest 未返回预期列表（code=%s），已回退被动推送",
+                            "listNewest 未返回预期列表（code={}），已回退被动推送",
                             msg.get("code"),
                         )
                     continue
@@ -516,7 +516,8 @@ async def collect_session_cids(
                             )
                         )
 
-                if isinstance((msg.get("body") or {}).get("syncPushPackage"), dict):
+                body = msg.get("body")
+                if isinstance(body, dict) and isinstance(body.get("syncPushPackage"), dict):
                     push_frames.append(msg)
         finally:
             hb.cancel()
