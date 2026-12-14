@@ -30,12 +30,14 @@ OLD = [{**SELECTED, "valueId": "3", "text": "其他", "properties": "1##品牌:3
        {**CATEGORY_LABEL, "labelId": "43"}]
 
 
-@pytest.mark.parametrize("title", ["a" * 60, "字" * 30, "字" * 29 + "ab"])
+@pytest.mark.parametrize("title", ["a" * 30, "字" * 30, "字" * 28 + "ab", "★限量款", "𠮷野家同款"])
 def test_title_boundary(title):
     validate_title(title)
 
 
-@pytest.mark.parametrize("title,match", [("字" * 30 + "a", "61"), ("😀", "GBK"), (" ", "0")])
+@pytest.mark.parametrize("title,match", [
+    ("字" * 30 + "a", "31"), ("a" * 31, "31"), ("围巾😀", "表情"), ("围巾\u2764\ufe0f", "表情"), (" ", "不能为空"),
+])
 def test_title_invalid(title, match):
     with pytest.raises(GoofishError, match=match):
         validate_title(title)
@@ -215,12 +217,3 @@ def test_mcp_recommendation_envelope_and_tty_preview(monkeypatch, capsys):
     render(update, Format.TABLE, ["item_id", "changed", "ok"])
     assert json.loads(capsys.readouterr().out)["would_overwrite"]["itemLabelExtList"] == [SELECTED]
 
-
-def test_piped_default_cooldown(monkeypatch):
-    from goofish_cli.core.errors import EditCooldownError
-
-    monkeypatch.setattr(upd.Session, "load", lambda: object())
-    monkeypatch.setattr(upd, "call", Mock(side_effect=EditCooldownError("wait", raw={}, item_id="123")))
-    result = CliRunner().invoke(app, ["item", "update", "123", "--price", "1"])
-    assert result.exit_code == 75
-    assert json.loads(result.stdout)["error"]["retry_after_seconds"] == 60

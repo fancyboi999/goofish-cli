@@ -62,25 +62,6 @@ def inline_tools(monkeypatch):
     monkeypatch.setattr(mcp_server.asyncio, "to_thread", inline)
 
 
-async def test_structured_cooldown_envelope(monkeypatch, inline_tools):
-    from goofish_cli.core.errors import EditCooldownError
-
-    handlers = {}
-    def register(**kwargs):
-        def wrap(fn):
-            handlers[kwargs["name"]] = fn
-            return fn
-        return wrap
-    monkeypatch.setattr(mcp_server.mcp, "tool", register)
-    def fail():
-        raise EditCooldownError("wait", raw={}, item_id="123")
-    mcp_server._register_one(SimpleNamespace(namespace="test", name="cooldown", description="", func=fail))
-    result = await handlers["test_cooldown"]()
-    assert result["error"]["retry_after_seconds"] == 60
-    assert result["error"]["item_id"] == "123"
-    assert result["ok"] is False
-
-
 async def test_legacy_update_dry_run(inline_tools):
     mcp_server._register_all()
     _, result = await mcp_server.mcp.call_tool(

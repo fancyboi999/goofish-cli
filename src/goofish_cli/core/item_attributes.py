@@ -1,21 +1,27 @@
 """Explicit CPV selection; recommendations are options, never implicit selections."""
 from __future__ import annotations
 
+import re
 from copy import deepcopy
 from typing import Any
 
 from goofish_cli.core.errors import GoofishError
 
+# 实测 mtop.idle.pc.idleitem.edit：超过 30 个字符（中英文都按 1 个计）会被服务端静默截断，
+# 含 emoji 返回 FAIL_BIZ_ITEM_EDIT_TITLE_HAS_EMOJI。本地提前拒绝，避免标题被悄悄改短。
+TITLE_MAX_CHARS = 30
+_EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF\uFE0F]")
+
 
 def validate_title(title: str) -> None:
     if not title.strip():
-        raise GoofishError("标题不能为空（当前 0 GBK 字节）")
-    try:
-        size = len(title.encode("gbk"))
-    except UnicodeEncodeError:
-        raise GoofishError("标题含 GBK 无法编码的字符，请移除 emoji 等字符后重试") from None
-    if size > 60:
-        raise GoofishError(f"标题最多 60 GBK 字节（当前 {size} 字节），不做静默截断")
+        raise GoofishError("标题不能为空")
+    if len(title) > TITLE_MAX_CHARS:
+        raise GoofishError(
+            f"标题最多 {TITLE_MAX_CHARS} 个字符（当前 {len(title)} 个），平台会静默截断，不提交"
+        )
+    if _EMOJI_RE.search(title):
+        raise GoofishError("标题不能包含表情符号，平台会拒绝")
 
 
 class AttributeResolutionError(GoofishError):

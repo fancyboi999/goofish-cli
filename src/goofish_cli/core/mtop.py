@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import json
-import re
 import time
 from typing import Any
 
@@ -16,7 +15,6 @@ from loguru import logger
 
 from goofish_cli.core.errors import (
     AuthRequiredError,
-    EditCooldownError,
     GoofishError,
     NotFoundError,
     RiskControlError,
@@ -125,7 +123,7 @@ def call(
     if not isinstance(raw, dict):
         raise GoofishError(f"[{api}] 响应不是有效的 JSON 对象")
     try:
-        _classify_error(raw, api, str(data.get("itemId")) if isinstance(data, dict) and data.get("itemId") else None)
+        _classify_error(raw, api)
         if resp.status_code != 200:
             raise GoofishError(f"[{api}] 网关返回 HTTP {resp.status_code}", raw=raw)
     except AuthRequiredError as e:
@@ -167,7 +165,7 @@ def _is_recoverable_auth_error(e: AuthRequiredError) -> bool:
     ))
 
 
-def _classify_error(raw: dict[str, Any], api: str, item_id: str | None = None) -> None:
+def _classify_error(raw: dict[str, Any], api: str) -> None:
     """根据 ret 字段分类抛异常。只有明确返回 SUCCESS 业务码才放行。"""
     if not isinstance(raw, dict):
         raise GoofishError(f"[{api}] 响应格式无效（非 JSON 对象）")
@@ -187,13 +185,6 @@ def _classify_error(raw: dict[str, Any], api: str, item_id: str | None = None) -
     for kw in _AUTH_KEYWORDS:
         if kw in ret_str:
             raise AuthRequiredError(f"[{api}] 登录态失效：{ret_str}", raw=raw)
-    # No verified ret code fixture is available: require edit API + explicit
-    # publish/time/edit wording, rather than treating arbitrary failures as retryable.
-    compact = "".join(ret_str.split())
-    minute = re.search(r"(?<![\d.零一二三四五六七八九十百千])(?:60秒|[1一]分钟)", compact)
-    if api.lower().endswith("idleitem.edit") and "发布" in compact and minute and any(term in compact for term in ("不能编辑", "无法编辑", "不允许编辑", "不能修改", "不可编辑", "不可修改", "不支持编辑", "不允许修改", "无法修改")):
-        raise EditCooldownError(f"[{api}] 发布后暂不可编辑；建议约 60 秒后手动重试：{ret_str}",
-                                raw=raw, item_id=item_id)
     if "ILLEGAL_REQUEST" in ret_str or "sign" in ret_str.lower():
         raise SignError(f"[{api}] 签名错误：{ret_str}", raw=raw)
     if "NOT_FOUND" in ret_str or "不存在" in ret_str:
