@@ -77,12 +77,13 @@ class Session:
     tracknick: str
     device_id: str
     cookie_records: list[CookieRecord] = field(default_factory=list)
+    cookie_digest: str | None = None
 
     @classmethod
     def load(cls, cookie_path: Path | str | None = None) -> Session:
         path = resolve_cookie_path(cookie_path)
 
-        records = _load_or_bootstrap_cookies(path)  # now list[Record]
+        records, digest = _load_or_bootstrap_cookies_with_digest(path)  # now list[Record]
         flat = _records_to_flat(records)
 
         if "unb" not in flat or "_m_h5_tk" not in flat:
@@ -98,7 +99,22 @@ class Session:
             tracknick=flat.get("tracknick", ""),
             device_id=_load_or_mint_device_id(flat["unb"]),
             cookie_records=records,
+            cookie_digest=digest,
         )
+
+    def apply_cookie_records(
+        self, records: list[CookieRecord], *, digest: str | None = None
+    ) -> None:
+        """原子更新内存中的 http.cookies 与 cookie_records，避免跨 domain 同名冲突。"""
+        flat = _records_to_flat(records)
+        names_to_update = set(flat.keys())
+        for cookie in list(self.http.cookies):
+            if cookie.name in names_to_update:
+                self.http.cookies.clear(domain=cookie.domain, path=cookie.path, name=cookie.name)
+        self.http.cookies.update(flat)
+        self.cookie_records = list(records)
+        if digest is not None:
+            self.cookie_digest = digest
 
     @property
     def h5_token(self) -> str:
@@ -108,11 +124,17 @@ class Session:
 
 def _load_or_bootstrap_cookies(path: Path) -> list[CookieRecord]:
     """先查本地 cookies.json；没有就从本机浏览器自动导入一次写盘。"""
+    records, _ = _load_or_bootstrap_cookies_with_digest(path)
+    return records
+
+
+def _load_or_bootstrap_cookies_with_digest(path: Path) -> tuple[list[CookieRecord], str | None]:
+    """加载或自动导入 cookies，同时返回磁盘密文摘要用于 CAS 写回保护。"""
     if path.exists():
-        cookies = _load_cookies(path)
-        # 明文旧文件 → 自动加密覆盖
-        _maybe_migrate_to_encrypted(path, cookies)
-        return cookies
+        cookies, digest = _load_cookies_with_digest(path)
+        # 明文旧文件 → 自动加密覆盖（仅当磁盘摘要未变时）
+        digest = _maybe_migrate_to_encrypted(path, cookies, digest)
+        return cookies, digest
 
     # 本地不存在，走自动 bootstrap（除非用户显式关闭）
     if os.environ.get("GOOFISH_NO_CHROME_BOOTSTRAP") == "1":
@@ -145,9 +167,15 @@ def _load_or_bootstrap_cookies(path: Path) -> list[CookieRecord]:
             f"未写入 {path}。请在 {browser} 里重新登录 https://www.goofish.com 后重试。"
         )
 
-    write_cookies_json(path, records)
-    logger.info(f"已从 {browser} 自动导入登录态 → {path}")
-    return records
+    # 仅在文件仍不存在时落盘，避免覆盖并发完成的显式登录。
+    wrote = save_cookies_if_unchanged(path, records, "")
+    if wrote:
+        logger.info(f"已从 {browser} 自动导入登录态 → {path}")
+        return records, _read_cookie_digest(path)
+    # 并发期间另一进程已写入 cookies.json：优先采用磁盘最新快照。
+    winner_records, winner_digest = _load_cookies_with_digest(path)
+    logger.info(f"检测到并发写入的新登录态，改用磁盘最新快照：{path}")
+    return winner_records, winner_digest
 
 
 def _bootstrap_from_browser() -> tuple[str, list[CookieRecord]]:
@@ -191,7 +219,11 @@ def _replace_cookies(path: Path, cookies, expected_digest: str | None = None) ->
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         with FileLock(str(path) + ".lock", timeout=5, mode=0o600):
-            if expected_digest is not None and (
+            if expected_digest == "":
+                # 空摘要表示要求目标尚不存在，防止覆盖并发首次登录。
+                if path.exists():
+                    return False
+            elif expected_digest is not None and (
                 not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != expected_digest
             ):
                 return False
@@ -201,25 +233,59 @@ def _replace_cookies(path: Path, cookies, expected_digest: str | None = None) ->
     return True
 
 
+def _read_cookie_digest(path: Path) -> str | None:
+    path = path.resolve()
+    try:
+        with FileLock(str(path) + ".lock", timeout=5, mode=0o600):
+            return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+    except (OSError, Timeout):
+        return None
+
+
+def _load_cookies_with_digest(path: Path) -> tuple[list[CookieRecord], str]:
+    path = path.resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with FileLock(str(path) + ".lock", timeout=5, mode=0o600):
+            raw = path.read_bytes()
+    except Timeout as exc:
+        raise GoofishError("登录态读取锁超时，请稍后重试") from exc
+    return _decode_cookie_records(raw, path), hashlib.sha256(raw).hexdigest()
+
+
 def _load_or_mint_device_id(unb: str) -> str:
-    """device_id 必须在 unb 维度稳定。
+    """device_id 必须在 unb 维度稳定，并在多进程并发冷启动时通过文件锁协调。
 
     IM WebSocket 的 accessToken 会绑定 (appKey, deviceId)。若每次 Session.load 调用
     JS 重新随机生成 device_id，token 签发时用 A，/reg 时用 B，会返回 401
     "device id or appkey is not equal"。
     """
-    if DEVICE_CACHE_PATH.exists():
+    from .local_state import atomic_write
+
+    cache_path = DEVICE_CACHE_PATH
+    if cache_path.exists():
         try:
-            raw = json.loads(DEVICE_CACHE_PATH.read_text())
-            if raw.get("unb") == unb and raw.get("device_id"):
-                return raw["device_id"]
+            raw = json.loads(cache_path.read_text())
+            if isinstance(raw, dict) and raw.get("unb") == unb and raw.get("device_id"):
+                return str(raw["device_id"])
         except (json.JSONDecodeError, OSError):
             pass
-    device_id = generate_device_id(unb)
-    DEVICE_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    DEVICE_CACHE_PATH.write_text(json.dumps({"unb": unb, "device_id": device_id}))
-    DEVICE_CACHE_PATH.chmod(0o600)
-    return device_id
+
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with FileLock(str(cache_path) + ".lock", timeout=5, mode=0o600):
+            if cache_path.exists():
+                try:
+                    raw = json.loads(cache_path.read_text())
+                    if isinstance(raw, dict) and raw.get("unb") == unb and raw.get("device_id"):
+                        return str(raw["device_id"])
+                except (json.JSONDecodeError, OSError):
+                    pass
+            device_id = generate_device_id(unb)
+            atomic_write(cache_path, {"unb": unb, "device_id": device_id})
+            return device_id
+    except Timeout as exc:
+        raise GoofishError("设备 ID 缓存锁超时，请稍后重试") from exc
 
 
 def _load_cookies(path: Path) -> list[CookieRecord]:
@@ -239,15 +305,24 @@ def _decode_cookie_records(raw_bytes: bytes, path: Path) -> list[CookieRecord]:
     return _coerce_records(data)
 
 
-def _maybe_migrate_to_encrypted(path: Path, cookies: list[CookieRecord]) -> None:
+def _maybe_migrate_to_encrypted(
+    path: Path, cookies: list[CookieRecord], expected_digest: str | None = None
+) -> str | None:
     """如果文件是明文 JSON，自动加密覆盖。"""
     try:
         raw = path.read_bytes()
         json.loads(raw)  # 能 parse 说明是明文
     except (json.JSONDecodeError, UnicodeDecodeError):
-        return  # 已经是加密格式，无需迁移
+        return expected_digest  # 已经是加密格式，无需迁移
     try:
-        write_cookies_json(path, cookies)
+        if expected_digest is not None:
+            wrote = save_cookies_if_unchanged(path, cookies, expected_digest)
+            if not wrote:
+                return _read_cookie_digest(path)
+        else:
+            write_cookies_json(path, cookies)
         logger.info(f"已将明文 cookie 自动加密 → {path}")
+        return _read_cookie_digest(path)
     except OSError as e:
         logger.debug(f"自动加密迁移失败（不影响使用）：{e}")
+        return expected_digest

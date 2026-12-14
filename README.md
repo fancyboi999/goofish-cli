@@ -330,7 +330,7 @@ goofish item publish "男士毛呢大衣 驼色长款" \
 }
 ```
 
-Claude 会自动把全部命令看成 tool：`mcp__goofish__item_get` / `mcp__goofish__item_publish` / `mcp__goofish__message_watch`... 你在对话里直接说"帮我看下 itemId=xxx 的详情"，Claude 就会调用。
+Claude 会把命令注册成 tool：`mcp__goofish__item_get` / `mcp__goofish__item_publish` / `mcp__goofish__message_send`...（管理命令默认隐藏，`message_watch` 仅限 CLI，见 [MCP 配置](docs/mcp-setup.md)）。你在对话里直接说"帮我看下 itemId=xxx 的详情"，Claude 就会调用。
 
 ---
 

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import os
 import sys
 from typing import Any
 
@@ -32,10 +33,53 @@ from goofish_cli.core.registry import discover
 
 mcp = FastMCP("goofish")
 
+# 常驻流式命令会直接向 stdout 写入 JSONL，会破坏 MCP stdio JSON-RPC 帧协议，严禁暴露。
+_MCP_ALWAYS_EXCLUDED = frozenset({"message_watch"})
+# 与仓库 .mcp.json 对齐的默认隐藏管理命令（仅 CLI 使用，除非显式 GOOFISH_MCP_INCLUDE_ADMIN=1）。
+_MCP_ADMIN_EXCLUDED = frozenset({"auth_login", "auth_reset_guard", "skills_install"})
+
+
+def _parse_tool_set(env_name: str) -> set[str]:
+    raw = os.environ.get(env_name, "")
+    return {item.strip() for item in raw.split(",") if item.strip()}
+
+
+def _tool_name(cmd: Any) -> str:
+    return f"{cmd.namespace}_{cmd.name}".replace("-", "_")
+
+
+def _selected_commands() -> list[Any]:
+    """按环境变量过滤应暴露到 MCP stdio 的命令集合。
+
+    - 始终排除 `message_watch`（写裸 stdout 破坏协议帧）。
+    - 默认排除交互/管理命令（`auth_login` / `auth_reset_guard` / `skills_install`），
+      设置 `GOOFISH_MCP_INCLUDE_ADMIN=1` 可恢复这三项。
+    - 设置 `GOOFISH_MCP_READ_ONLY=1` 时自动排除所有 `write=True` 写操作（适合只读副 Agent）。
+    - 支持 `GOOFISH_MCP_ALLOW_TOOLS` / `GOOFISH_MCP_EXCLUDE_TOOLS` 逗号分隔微调。
+    """
+    discover()
+    read_only = os.environ.get("GOOFISH_MCP_READ_ONLY") == "1"
+    include_admin = os.environ.get("GOOFISH_MCP_INCLUDE_ADMIN") == "1"
+    allow = _parse_tool_set("GOOFISH_MCP_ALLOW_TOOLS")
+    exclude = set(_MCP_ALWAYS_EXCLUDED) | _parse_tool_set("GOOFISH_MCP_EXCLUDE_TOOLS")
+    if not include_admin:
+        exclude |= _MCP_ADMIN_EXCLUDED
+
+    selected: list[Any] = []
+    for cmd in iter_commands():
+        name = _tool_name(cmd)
+        if name in _MCP_ALWAYS_EXCLUDED or name in exclude:
+            continue
+        if read_only and cmd.write:
+            continue
+        if allow and name not in allow:
+            continue
+        selected.append(cmd)
+    return selected
+
 
 def _register_all() -> None:
-    discover()
-    for cmd in iter_commands():
+    for cmd in _selected_commands():
         _register_one(cmd)
 
 
@@ -51,7 +95,7 @@ def _register_one(cmd) -> None:
     用 `asyncio.to_thread` 把同步调用扔线程池，即可绕开嵌套 loop 限制，同时
     对纯 HTTP 命令（没有 asyncio.run 的）也零成本兼容。
     """
-    tool_name = f"{cmd.namespace}_{cmd.name}".replace("-", "_")
+    tool_name = _tool_name(cmd)
     doc = cmd.description
     sig = inspect.signature(cmd.func)
 

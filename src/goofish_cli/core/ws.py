@@ -409,7 +409,7 @@ async def collect_session_cids(
     返回会话标识、类型、商品、消息时间通知和参加者线索。调用方结合当前账号与
     最近消息页确认身份。itemSellerId 与 squadName 不用于对端身份推断。
     """
-    token = get_access_token(session)
+    token = await asyncio.to_thread(get_access_token, session)
     acc: dict[str, dict[str, Any]] = {}
     newest_mid: str | None = None
     # 关键：extract_push_messages 可能经 pyexecjs 同步拉起多个 node 子进程解码旧协议包，
@@ -761,7 +761,7 @@ async def run_forever(
                 logger.warning(f"login refresh failed: {e}")
 
     async def _one_session() -> None:
-        token = get_access_token(session)
+        token = await asyncio.to_thread(get_access_token, session)
         async with connect(session) as ws:
             await register(ws, session, token)
             hb = asyncio.create_task(heartbeat_loop(ws))

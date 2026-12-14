@@ -23,13 +23,22 @@ tmp profile 后，服务端因为指纹不对会把这份 cookie 视为"半失�
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
+from asyncio import AbstractEventLoop
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from loguru import logger
 
 from goofish_cli.core.cookie_types import CookieRecord
-from goofish_cli.core.session import Session, resolve_cookie_path, write_cookies_json
+from goofish_cli.core.session import (
+    Session,
+    _load_cookies_with_digest,
+    _read_cookie_digest,
+    resolve_cookie_path,
+    save_cookies_if_unchanged,
+)
 
 HOME_URL = "https://www.goofish.com"
 # 强鉴权页，goto 后服务端必须下发完整 session cookie（cookie2/sgcookie/_tb_token_）
@@ -102,6 +111,18 @@ def is_enabled() -> bool:
     return os.environ.get("GOOFISH_AUTO_REFRESH_TOKEN") != "0"
 
 
+def _run_refresh_async(inject: list[dict[str, str]]) -> list[dict[str, str]]:
+    """在无事件循环线程直接 asyncio.run；若已在运行中事件循环内，切工作线程避免嵌套报错。"""
+    try:
+        running = asyncio.get_running_loop()
+    except RuntimeError:
+        running = None
+    if isinstance(running, AbstractEventLoop):
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(asyncio.run, _refresh_async(inject)).result()
+    return asyncio.run(_refresh_async(inject))
+
+
 def refresh_cookies_via_browser(session: Session, *, persist: bool = True) -> bool:
     """用 Playwright 刷一次闲鱼 cookie 合并回 session。
 
@@ -109,6 +130,12 @@ def refresh_cookies_via_browser(session: Session, *, persist: bool = True) -> bo
     AuthRequiredError 让上层报给用户）。
     """
     from .session import _records_to_flat
+
+    path = resolve_cookie_path() if persist else None
+    expected_digest = session.cookie_digest
+    if persist and path is not None and expected_digest is None:
+        # 手工构造的 Session 在刷新前先取一次磁盘摘要（不存在则用 "" 表示首次写入 CAS）。
+        expected_digest = _read_cookie_digest(path) or ""
 
     # 注入：优先 session.cookie_records（带 domain），无则 fallback 展平 jar
     inject = session.cookie_records or [
@@ -118,7 +145,7 @@ def refresh_cookies_via_browser(session: Session, *, persist: bool = True) -> bo
     ]
 
     try:
-        fresh_records = asyncio.run(_refresh_async(inject))
+        fresh_records = _run_refresh_async(inject)
     except Exception as e:  # noqa: BLE001 — Playwright 起不来、Chrome 未装、超时等都走这里
         logger.warning(f"用 Playwright 刷 cookie 失败：{e}")
         return False
@@ -132,15 +159,6 @@ def refresh_cookies_via_browser(session: Session, *, persist: bool = True) -> bo
         )
         return False
 
-    # 关键：直接 `update(flat)` 会造成跨 domain 同名 cookie 并存（如 .goofish.com 下
-    # 一份旧 _m_h5_tk + Playwright 又写入一份新的），后续 `cookies.get(name)` 会抛
-    # "There are multiple cookies with name"。所以先删掉所有将被更新的 name 的旧条目。
-    names_to_refresh = set(flat.keys())
-    for cookie in list(session.http.cookies):
-        if cookie.name in names_to_refresh:
-            session.http.cookies.clear(domain=cookie.domain, path=cookie.path, name=cookie.name)
-    session.http.cookies.update(flat)
-
     # records 合并：fresh 覆盖 old 中 (name, domain, path) 相同的，old 其余保留
     # 合并 key = (name, domain, path)，与 browser_cookie.py 的去重 key 一致。
     # **必须在 persist 分支外构造**：persist=False 成功路径也要把 merged 写回内存，
@@ -152,15 +170,26 @@ def refresh_cookies_via_browser(session: Session, *, persist: bool = True) -> bo
         if (r["name"], r["domain"], r.get("path", "/")) not in fresh_keys
     ]
     merged.extend(fresh_records)
+    session.apply_cookie_records(merged)
 
-    if persist:
-        path = resolve_cookie_path()
+    if persist and path is not None:
         try:
-            write_cookies_json(path, merged)
-            logger.info(f"cookie 已刷新并写回 {path}")
+            wrote = save_cookies_if_unchanged(path, merged, expected_digest)
+            if wrote:
+                session.cookie_digest = _read_cookie_digest(path)
+                logger.info(f"cookie 已刷新并写回 {path}")
+            else:
+                # 刷新期间另一进程已写入更新的登录态，禁止用旧快照覆盖；改加载胜出快照。
+                logger.info(f"检测到 {path} 在刷新期间已被更新，保留磁盘新快照")
+                with contextlib.suppress(Exception):
+                    winner_records, winner_digest = _load_cookies_with_digest(path)
+                    winner_flat = _records_to_flat(winner_records)
+                    if (
+                        winner_flat.get("unb") == session.unb
+                        and winner_flat.get("_m_h5_tk")
+                    ):
+                        session.apply_cookie_records(winner_records, digest=winner_digest)
         except OSError as e:
             logger.debug(f"写回 cookies.json 失败（内存里仍生效）：{e}")
 
-    # 内存也用 merged（与 disk 一致；persist=False 时也保持逻辑正确）
-    session.cookie_records = merged
     return True

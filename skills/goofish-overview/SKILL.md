@@ -58,7 +58,7 @@ metadata:
 
 详单在 `references/mcp-tools-index.md`。读不读看任务：
 - 发商品 → 只需 `category_recommend / media_upload / location_default / item_publish`
-- 回消息 → 只需 `message_watch / message_list_chats / message_history / message_send`
+- 回消息 → 只需 `message_list_chats / message_history / message_send`（持续监听用 CLI `goofish message watch`）
 - 诊断 → 只需 `search_items / item_view / item_get`
 - 登录态诊断 → `auth_status`
 - 下架/删除 → `item_delete`

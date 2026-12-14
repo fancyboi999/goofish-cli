@@ -75,7 +75,7 @@ async def _send(
     image_height: int,
     item_id: str,
 ) -> dict[str, Any]:
-    token = get_access_token(session)
+    token = await asyncio.to_thread(get_access_token, session)
     async with connect(session) as ws:
         handshake_mids = await register(ws, session, token)
         hb = asyncio.create_task(heartbeat_loop(ws))
