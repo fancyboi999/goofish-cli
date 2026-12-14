@@ -10,7 +10,12 @@ from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
 from goofish_cli.core import Session, Strategy, command
 from goofish_cli.core.errors import GoofishError
-from goofish_cli.core.message_history import normalize_id, recent_messages, timestamp
+from goofish_cli.core.message_history import (
+    normalize_id,
+    recent_messages,
+    summarize_message,
+    timestamp,
+)
 from goofish_cli.core.mtop import call
 from goofish_cli.core.ws import collect_session_cids
 
@@ -47,7 +52,7 @@ def _watch_record(item: dict[str, Any]) -> dict[str, Any]:
         "session_id": normalize_id(item["cid"]),
         "peer_nick": "",
         "peer_user_id": normalize_id(item.get("peer_user_id")),
-        "unread": None,
+        "unread": item.get("unread"),
         "last_msg": "",
         "ts": timestamp(item.get("last_msg_ts")),
         "session_type": int(item.get("session_type") or 0),
@@ -59,14 +64,8 @@ def _watch_record(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def _preview(message: Any) -> str:
-    if not isinstance(message, dict):
-        return str(message or "")
-    text = message.get("text") or {}
-    if isinstance(text, dict) and text.get("text"):
-        return str(text["text"])
-    if message.get("contentType") == 2:
-        return "[图片]"
-    return str(message.get("summary") or "[非文本消息]")
+    _, summary, _ = summarize_message(message)
+    return summary
 
 
 def _enrich(
@@ -125,7 +124,12 @@ def _enrich(
 
 
 async def _snapshot(
-    session: Session, baseline: list[dict[str, Any]], watch_secs: float, timeout: float
+    session: Session,
+    baseline: list[dict[str, Any]],
+    watch_secs: float,
+    timeout: float,
+    *,
+    newest_limit: int = 50,
 ) -> tuple[list[dict[str, Any]], int, list[dict[str, str]]]:
     records = {row["session_id"]: row for row in baseline if row["session_id"]}
     participants: dict[str, list[str]] = {}
@@ -134,7 +138,9 @@ async def _snapshot(
     if watch_secs:
         try:
             async with asyncio.timeout(watch_secs + 15):
-                pushed = await collect_session_cids(session, duration=watch_secs)
+                pushed = await collect_session_cids(
+                    session, duration=watch_secs, newest_limit=newest_limit
+                )
             for item in pushed:
                 cid = normalize_id(item["cid"])
                 if not cid:
@@ -147,6 +153,8 @@ async def _snapshot(
                     records[cid]["source"] = "baseline+watch"
                     if item.get("item_id"):
                         records[cid]["item_id"] = str(item["item_id"])
+                    if item.get("unread") is not None and records[cid].get("unread") is None:
+                        records[cid]["unread"] = item["unread"]
         except (TimeoutError, ConnectionClosed, OSError, InvalidHandshake) as exc:
             errors.append({"stage": "discovery", "error": type(exc).__name__})
 
@@ -206,7 +214,9 @@ def list_chats(
         raise GoofishError(f"HTTP 会话基线连接失败：{type(exc).__name__}") from None
     data = raw.get("data") or {}
     baseline = [_parse_session(item, session.unb) for item in data.get("sessions") or []]
-    rows, discovered, errors = asyncio.run(_snapshot(session, baseline, watch_secs, timeout))
+    rows, discovered, errors = asyncio.run(
+        _snapshot(session, baseline, watch_secs, timeout, newest_limit=fetch_num)
+    )
     return {
         "sessions": rows,
         "has_more": bool(data.get("hasMore")),
