@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import mimetypes
+from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from urllib.parse import urlsplit
+
+from loguru import logger
 
 from goofish_cli.core import Session, Strategy, command
 from goofish_cli.core.errors import GoofishError, RiskControlError
@@ -12,6 +15,36 @@ from goofish_cli.core.session import USER_AGENT
 from goofish_cli.core.write_operation import write_operation
 
 UPLOAD_URL = "https://stream-upload.goofish.com/api/upload.api"
+
+
+def orient_jpeg(content: bytes) -> bytes:
+    """Optional Pillow: leave non-JPEG, unoriented and unreadable images byte-identical."""
+    stream = BytesIO(content)
+    result = _oriented_stream(stream)
+    return content if result is stream else result.read()
+
+
+def _oriented_stream(stream: BinaryIO) -> BinaryIO:
+    signature = stream.read(2)
+    stream.seek(0)
+    if signature != b"\xff\xd8":
+        return stream
+    try:
+        from PIL import Image, ImageOps  # type: ignore[import-not-found]
+        with Image.open(stream) as image:
+            if image.format != "JPEG" or image.getexif().get(274) not in range(2, 9):
+                return stream
+            oriented = ImageOps.exif_transpose(image)
+            output = BytesIO()
+            oriented.save(output, format="JPEG", quality=95, exif=oriented.getexif().tobytes(),
+                          icc_profile=image.info.get("icc_profile"))
+            output.seek(0)
+            return output
+    except (ImportError, OSError, ValueError, SyntaxError):
+        logger.debug("EXIF auto-orientation unavailable; uploading original image bytes")
+        return stream
+    finally:
+        stream.seek(0)
 
 
 def validate_image_path(path: str) -> Path:
@@ -52,7 +85,7 @@ def upload(path: str) -> dict[str, Any]:
     headers = {"accept": "*/*", "origin": "https://www.goofish.com", "referer": "https://www.goofish.com/", "user-agent": USER_AGENT}
     params = {"floderId": "0", "appkey": "xy_chat", "_input_charset": "utf-8"}
     try:
-        with source.open("rb") as stream, write_operation(session, "media.write"):
+        with source.open("rb") as original, _oriented_stream(original) as stream, write_operation(session, "media.write"):
             resp = session.http.post(UPLOAD_URL, headers=headers, params=params,
                                      files={"file": (source.name, stream, mimetypes.guess_type(str(source))[0])}, timeout=60)
             resp.raise_for_status()

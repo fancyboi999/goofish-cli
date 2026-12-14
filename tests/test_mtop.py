@@ -57,3 +57,22 @@ def test_is_recoverable_auth_error(msg, expected):
     from goofish_cli.core.mtop import _is_recoverable_auth_error
 
     assert _is_recoverable_auth_error(AuthRequiredError(msg)) is expected
+
+
+def test_edit_may_be_resent_once_after_auth_refresh(monkeypatch):
+    from unittest.mock import Mock
+
+    from goofish_cli.core import refresh
+    from goofish_cli.core.mtop import call
+
+    session = Mock(h5_token="fake")
+    session.http.post.return_value.status_code = 200
+    session.http.post.return_value.json.side_effect = [
+        {"ret": ["FAIL_SYS_SESSION_EXPIRED"]}, {"ret": ["SUCCESS"]},
+    ]
+    monkeypatch.setattr(refresh, "is_enabled", lambda: True)
+    monkeypatch.setattr(refresh, "refresh_cookies_via_browser", Mock(return_value=True))
+    result = call(session, "mtop.idle.pc.idleitem.edit", {"itemId": "123"})
+    assert result["ret"] == ["SUCCESS"]
+    assert session.http.post.call_count == 2
+    refresh.refresh_cookies_via_browser.assert_called_once_with(session)

@@ -59,3 +59,7 @@ class PartialResultError(GoofishError):
         self.data = data
         self.error = error
         self.exit_code = exit_code
+
+
+class BrowserDisplayError(GoofishError):
+    """Headed browser has no usable display; preserve actionable refresh errors."""

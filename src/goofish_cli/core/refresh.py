@@ -32,6 +32,7 @@ from typing import Any
 from loguru import logger
 
 from goofish_cli.core.cookie_types import CookieRecord
+from goofish_cli.core.errors import AuthRequiredError, BrowserDisplayError
 from goofish_cli.core.session import (
     Session,
     _load_cookies_with_digest,
@@ -146,6 +147,9 @@ def refresh_cookies_via_browser(session: Session, *, persist: bool = True) -> bo
 
     try:
         fresh_records = _run_refresh_async(inject)
+    except BrowserDisplayError as e:
+        # 保持“登录态失效”的退出码 77，同时带上安装 Xvfb 的可操作提示。
+        raise AuthRequiredError(f"登录态失效，且无法自动刷新：{e}") from e
     except Exception as e:  # noqa: BLE001 — Playwright 起不来、Chrome 未装、超时等都走这里
         logger.warning(f"用 Playwright 刷 cookie 失败：{e}")
         return False
