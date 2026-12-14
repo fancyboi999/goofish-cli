@@ -11,7 +11,7 @@ from goofish_cli import mcp_server
 from goofish_cli.core import mtop, refresh
 from goofish_cli.core import session as session_mod
 from goofish_cli.core import token as token_mod
-from goofish_cli.core.errors import GoofishError
+from goofish_cli.core.errors import GoofishError, RiskControlError
 from goofish_cli.core.session import Session, write_cookies_json
 
 
@@ -69,12 +69,15 @@ def test_mtop_classify_rejects_empty_or_ambiguous_success(raw):
         mtop._classify_error(raw, "mtop.test")
 
 
-def test_mtop_call_checks_http_status_before_json():
+def _mtop_session(status_code, body):
     class FakeResp:
-        status_code = 502
-
         def json(self):
-            raise AssertionError("should not parse JSON on HTTP 502")
+            if isinstance(body, Exception):
+                raise body
+            return body
+
+    resp = FakeResp()
+    resp.status_code = status_code
 
     class FakeHttp:
         def __init__(self):
@@ -82,11 +85,23 @@ def test_mtop_call_checks_http_status_before_json():
             self.cookies.set("_m_h5_tk", "abc_123")
 
         def post(self, *args, **kwargs):
-            return FakeResp()
+            return resp
 
-    sess = Session(http=FakeHttp(), unb="test-user", tracknick="", device_id="dev-1")
-    with pytest.raises(GoofishError, match="HTTP 502"):
-        mtop.call(sess, "mtop.test", {})
+    return Session(http=FakeHttp(), unb="test-user", tracknick="", device_id="dev-1")
+
+
+@pytest.mark.parametrize(
+    ("body", "error", "message"),
+    [
+        (ValueError("html"), GoofishError, "HTTP 502"),
+        ({"unexpected": True}, GoofishError, "HTTP 502"),
+        ({"ret": ["RGV587_ERROR::SM::哎哟喂"]}, RiskControlError, "风控"),
+        ({"ret": ["SUCCESS::调用成功"]}, GoofishError, "HTTP 502"),
+    ],
+)
+def test_mtop_call_classifies_ret_before_http_status(body, error, message):
+    with pytest.raises(error, match=message):
+        mtop.call(_mtop_session(502, body), "mtop.test", {}, _auto_refresh=False)
 
 
 def test_mtop_call_wraps_non_json_body():

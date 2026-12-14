@@ -24,6 +24,11 @@ TOKEN_CACHE = Path.home() / ".goofish-cli" / "im_token.json"
 DEFAULT_TTL = 30 * 60  # 30 分钟，远低于真实 token 过期（观察约 2h）
 
 
+# 持锁方可能经历 30 秒签发请求、浏览器刷新登录态和一次重试；等待方应复用其结果，
+# 而不是提前超时后各自再调用风控敏感的签发接口。
+_LOCK_WAIT_SECONDS = 120
+
+
 def _ttl() -> int:
     try:
         return max(60, int(os.environ.get("GOOFISH_TOKEN_TTL", DEFAULT_TTL)))
@@ -70,7 +75,7 @@ def get_access_token(session: Session, *, force_refresh: bool = False) -> str:
             return cached
     TOKEN_CACHE.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with FileLock(str(TOKEN_CACHE) + ".lock", timeout=10, mode=0o600):
+        with FileLock(str(TOKEN_CACHE) + ".lock", timeout=_LOCK_WAIT_SECONDS, mode=0o600):
             if not force_refresh:
                 cached = _load_cache(session.unb, session.device_id)
                 if cached:

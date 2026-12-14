@@ -24,6 +24,13 @@ app = typer.Typer(
     help="独立 Docker 桌面：登录、CLI 和 MCP 均不占用本机桌面。", no_args_is_help=True
 )
 CONTAINER = "goofish-sandbox"
+# MCP 工具过滤在容器内的 server 进程生效，必须从宿主机客户端环境转发进去。
+MCP_ENV = (
+    "GOOFISH_MCP_READ_ONLY",
+    "GOOFISH_MCP_INCLUDE_ADMIN",
+    "GOOFISH_MCP_ALLOW_TOOLS",
+    "GOOFISH_MCP_EXCLUDE_TOOLS",
+)
 VOLUME = "goofish-sandbox-state"
 OWNER = "io.goofish-cli.desktop-sandbox"
 ASSETS = Path(__file__).parent / "assets"
@@ -319,5 +326,6 @@ def mcp():
     if sys.stdin.isatty():
         _fail("MCP 是 stdio 服务；请在 MCP 客户端中配置 goofish sandbox mcp。", 2)
     _require_running()
-    result = _docker("exec", "-i", CONTAINER, "goofish-cli", check=False)
+    forwarded = [arg for name in MCP_ENV if name in os.environ for arg in ("-e", name)]
+    result = _docker("exec", "-i", *forwarded, CONTAINER, "goofish-cli", check=False)
     raise typer.Exit(result.returncode)

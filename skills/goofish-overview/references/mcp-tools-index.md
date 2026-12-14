@@ -31,7 +31,7 @@
 |---|---|---|---|
 | `message_list_chats` | 按最近活动排序的会话摘要 | `fetch_num?, watch_secs?, timeout?` | 默认 5 秒 WS 发现并读取最近消息；检查 metadata_status，不能把 has_more 当全部会话完整性 |
 | `message_history` | 某 cid 的历史消息 | `cid, limit_per_page?, limit?, timeout?` | limit=0 翻页到底；正数只读最近 N 条，保留 message_id/created_at |
-| `message_watch` | 常驻 IM 长连接，事件以 JSONL 输出 | `secs?` | 阻塞式；Skill 里慎用，短连接更合适 |
+| `message_watch` | 常驻 IM 长连接，事件以 JSONL 输出 | `secs?` | 仅 CLI：写 stdout 会破坏 MCP 协议帧，MCP 不暴露 |
 | `message_send` | 发消息（text/image） | `cid, text` 或 `cid, image_url, w, h` | **写操作** + 外联词风控 |
 
 ## Category / Media / Search / Location（4 个）

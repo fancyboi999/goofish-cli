@@ -112,16 +112,20 @@ def call(
         data={"data": data_val},
         timeout=30,
     )
-    if resp.status_code != 200:
-        raise GoofishError(f"[{api}] 网关返回 HTTP {resp.status_code}")
     try:
         raw = resp.json()
-    except ValueError as exc:
-        raise GoofishError(f"[{api}] 响应不是有效的 JSON") from exc
+    except ValueError:
+        raw = None
+    # 非 200 但带 ret 的网关响应（风控、令牌过期）仍按业务码分类，保留退出码和自动刷新。
+    has_ret = isinstance(raw, dict) and isinstance(raw.get("ret"), list) and bool(raw["ret"])
+    if resp.status_code != 200 and not has_ret:
+        raise GoofishError(f"[{api}] 网关返回 HTTP {resp.status_code}")
     if not isinstance(raw, dict):
-        raise GoofishError(f"[{api}] 响应格式无效（非 JSON 对象）")
+        raise GoofishError(f"[{api}] 响应不是有效的 JSON 对象")
     try:
         _classify_error(raw, api)
+        if resp.status_code != 200:
+            raise GoofishError(f"[{api}] 网关返回 HTTP {resp.status_code}", raw=raw)
     except AuthRequiredError as e:
         # token 层（_m_h5_tk 过期）和 session 层（cookie2/sgcookie 失效）都可以通过
         # Playwright goto 闲鱼首页 → 点 passport 弹窗的"快速进入"免密记忆登录恢复。

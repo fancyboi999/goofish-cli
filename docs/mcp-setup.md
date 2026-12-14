@@ -81,9 +81,9 @@ OpenClaw `2026.7.1` 的 `openclaw mcp doctor` 只读取 `openclaw.json` 中的
 
 | Tool 名 | 说明 |
 |---|---|
-| `auth_login` | 导入 cookie |
+| `auth_login` | 导入 cookie（默认隐藏） |
 | `auth_status` | 检查登录态 |
-| `auth_reset_guard` | 解除风控熔断 |
+| `auth_reset_guard` | 解除风控熔断（默认隐藏） |
 | `item_get` | 查询商品（只读） |
 | `item_view` | 浏览器商品详情 |
 | `item_list` | 查询自己的商品 |
@@ -96,8 +96,22 @@ OpenClaw `2026.7.1` 的 `openclaw mcp doctor` 只读取 `openclaw.json` 中的
 | `message_history` | 消息历史 |
 | `message_list_chats` | 会话列表 |
 | `message_send` | 发送消息（写） |
-| `message_watch` | 监听消息（常驻） |
-| `skills_install` | 安装内置 Skills |
+| `skills_install` | 安装内置 Skills（默认隐藏） |
+
+`message_watch` 不通过 MCP 暴露：它持续向 stdout 写 JSONL，会破坏 stdio 协议帧；需要监听时在终端执行 `goofish message watch`。
+
+### 工具过滤
+
+stdio server 默认隐藏 `auth_login`、`auth_reset_guard`、`skills_install` 三个交互或管理命令。在 MCP 客户端配置的 `env` 中可调整：
+
+| 环境变量 | 作用 |
+|---|---|
+| `GOOFISH_MCP_INCLUDE_ADMIN=1` | 恢复上述三个管理命令 |
+| `GOOFISH_MCP_READ_ONLY=1` | 隐藏全部写操作（发布、下架、改价、发消息、上传等），适合只读的辅助 Agent |
+| `GOOFISH_MCP_ALLOW_TOOLS=a,b` | 只暴露列出的工具 |
+| `GOOFISH_MCP_EXCLUDE_TOOLS=a,b` | 额外隐藏列出的工具 |
+
+`goofish sandbox mcp` 会把这四个变量按名称转发进沙箱容器，过滤在容器内的 server 生效。
 
 ## 首次使用
 
