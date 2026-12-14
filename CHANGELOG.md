@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.9.0](https://github.com/fancyboi999/goofish-cli/compare/v0.8.0...v0.9.0) (2026-12-14)
+
+
+### Features
+
+* add listNewest chat discovery, buyer item metadata, and readable message summaries ([#72](https://github.com/fancyboi999/goofish-cli/issues/72)) ([22949c6](https://github.com/fancyboi999/goofish-cli/commit/22949c6d08cd59948c48f432f0ff969c7e5555e3))
+
 ## [0.8.0](https://github.com/fancyboi999/goofish-cli/compare/v0.7.0...v0.8.0) (2026-12-01)
 
 
