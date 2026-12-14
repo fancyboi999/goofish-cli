@@ -67,7 +67,7 @@ def test_edit_cooldown_no_retry():
     from goofish_cli.core.mtop import call
 
     raw = {"ret": ["FAIL_BIZ::发布后60秒内不能编辑商品"]}  # synthetic, not a verified ret code
-    post = Mock(return_value=SimpleNamespace(json=lambda: raw))
+    post = Mock(return_value=SimpleNamespace(status_code=200, json=lambda: raw))
     session = SimpleNamespace(h5_token="fake", http=SimpleNamespace(post=post))
     with pytest.raises(EditCooldownError) as caught:
         call(session, "mtop.idle.pc.idleitem.edit", {"itemId": "123"})
@@ -100,6 +100,7 @@ def test_edit_may_be_resent_once_after_auth_refresh(monkeypatch):
     from goofish_cli.core.mtop import call
 
     session = Mock(h5_token="fake")
+    session.http.post.return_value.status_code = 200
     session.http.post.return_value.json.side_effect = [
         {"ret": ["FAIL_SYS_SESSION_EXPIRED"]}, {"ret": ["SUCCESS"]},
     ]

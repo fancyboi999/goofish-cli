@@ -97,6 +97,8 @@ def test_public_viewer_binding_is_rejected_before_start(monkeypatch):
 
 
 def test_mcp_transport_has_no_stdout_banner(monkeypatch):
+    for name in cli.MCP_ENV:
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(cli, "_inspect", lambda *a: _running())
     calls = []
 
@@ -109,6 +111,28 @@ def test_mcp_transport_has_no_stdout_banner(monkeypatch):
     assert result.exit_code == 0
     assert result.stdout == ""
     assert calls == [("exec", "-i", cli.CONTAINER, "goofish-cli")]
+
+
+def test_mcp_forwards_tool_filter_env_by_name(monkeypatch):
+    for name in cli.MCP_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GOOFISH_MCP_READ_ONLY", "1")
+    monkeypatch.setenv("GOOFISH_MCP_EXCLUDE_TOOLS", "item_get")
+    monkeypatch.setenv("GOOFISH_COOKIES_PATH", "/not/forwarded")
+    monkeypatch.setattr(cli, "_inspect", lambda *a: _running())
+    calls = []
+
+    def docker(*args, **kwargs):
+        calls.append(args)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(cli, "_docker", docker)
+    result = runner.invoke(app, ["sandbox", "mcp"])
+    assert result.exit_code == 0
+    assert calls == [(
+        "exec", "-i", "-e", "GOOFISH_MCP_READ_ONLY", "-e", "GOOFISH_MCP_EXCLUDE_TOOLS",
+        cli.CONTAINER, "goofish-cli",
+    )]
 
 
 def test_interactive_mcp_does_not_start_docker(monkeypatch):

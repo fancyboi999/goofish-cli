@@ -3,7 +3,7 @@ from unittest.mock import Mock
 import pytest
 
 from goofish_cli.core import browser, refresh
-from goofish_cli.core.errors import BrowserDisplayError
+from goofish_cli.core.errors import AuthRequiredError, BrowserDisplayError
 
 
 @pytest.mark.parametrize("platform,headless,display,wayland,needed", [
@@ -44,13 +44,15 @@ def test_managed_display_cleanup(monkeypatch, error):
     process.wait.assert_called_once()
 
 
-def test_refresh_preserves_display_error(monkeypatch):
+def test_refresh_reports_display_error_as_auth_failure(monkeypatch):
     async def fail(_):
         raise BrowserDisplayError("install xvfb")
     monkeypatch.setattr(refresh, "_refresh_async", fail)
     session = Mock(cookie_records=[{"name": "synthetic", "value": "fake"}])
-    with pytest.raises(BrowserDisplayError, match="xvfb"):
+    with pytest.raises(AuthRequiredError, match="xvfb") as error:
         refresh.refresh_cookies_via_browser(session, persist=False)
+    assert error.value.exit_code == 77
+    assert isinstance(error.value.__cause__, BrowserDisplayError)
 
 
 def test_xvfb_startup_timeout_cleans_up(monkeypatch):

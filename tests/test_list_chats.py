@@ -142,7 +142,8 @@ async def test_ws_metadata(monkeypatch):
     from goofish_cli.core import ws as mod
     event = {"sessionId": "chat", "operation": {"sessionInfo": {"sessionType": 1,
         "extensions": {"itemId": "88", "ownerUserId": "11@goofish", "extUserId": "22@goofish"}}}}
-    fake = SimpleNamespace(send=AsyncMock(), recv=AsyncMock(side_effect=[json.dumps({}), TimeoutError()]))
+    fake = SimpleNamespace(send=AsyncMock(), recv=AsyncMock(side_effect=[
+        json.dumps({"body": {"syncPushPackage": {"data": []}}}), TimeoutError()]))
     @asynccontextmanager
     async def connect(_):
         yield fake
