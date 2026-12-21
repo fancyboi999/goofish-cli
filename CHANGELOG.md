@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.11.0](https://github.com/fancyboi999/goofish-cli/compare/v0.10.0...v0.11.0) (2026-12-21)
+
+
+### Features
+
+* **mcp:** reuse one browser per MCP process and upgrade to MCP SDK v2 ([#79](https://github.com/fancyboi999/goofish-cli/issues/79)) ([6482e25](https://github.com/fancyboi999/goofish-cli/commit/6482e251e697b9d4516a7bd3093885ad8c9c1710))
+
 ## [0.10.0](https://github.com/fancyboi999/goofish-cli/compare/v0.9.1...v0.10.0) (2026-12-14)
 
 
