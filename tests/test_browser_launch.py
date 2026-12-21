@@ -85,6 +85,36 @@ async def test_missing_chrome_raises_hint(monkeypatch, tmp_path):
     assert list(tmp_path.iterdir()) == []  # 临时 profile 已清理
 
 
+async def test_bundled_chromium_missing_suggests_install(monkeypatch, tmp_path):
+    """已设 CHANNEL=chromium 但没下载时，提示下载，而不是再让用户设置 CHANNEL。"""
+    monkeypatch.setenv("GOOFISH_CHROME_CHANNEL", "chromium")
+    error = Exception(
+        "BrowserType.launch_persistent_context: Executable doesn't exist at "
+        "/root/.cache/ms-playwright/chromium-1208/chrome-linux/chrome\n"
+        "Looks like Playwright was just installed or updated.\n"
+        "Please run the following command to download new browsers:\n    playwright install"
+    )
+    _patch_playwright(monkeypatch, tmp_path, error)
+    with pytest.raises(BrowserNotFoundError) as info:
+        async with browser.goofish_page(cookies={}, headless=True):
+            pytest.fail("浏览器不存在时不应进入页面")
+    assert "playwright install chromium" in info.value.hint
+    assert "GOOFISH_CHROME_CHANNEL=chromium" not in str(info.value)
+
+
+async def test_missing_host_deps_is_not_browser_missing(monkeypatch, tmp_path):
+    """Linux 缺系统库的报错含 `playwright install-deps`，不能被误判成找不到浏览器。"""
+    error = Exception(
+        "BrowserType.launch_persistent_context: Host system is missing dependencies to run browsers.\n"
+        "Please install them with the following command:\n\n    sudo playwright install-deps\n"
+    )
+    _patch_playwright(monkeypatch, tmp_path, error)
+    with pytest.raises(Exception, match="install-deps") as info:
+        async with browser.goofish_page(cookies={}, headless=True):
+            pytest.fail("缺系统库时不应进入页面")
+    assert not isinstance(info.value, BrowserNotFoundError)
+
+
 async def test_override_reaches_playwright(monkeypatch, tmp_path):
     monkeypatch.setenv("GOOFISH_CHROME_CHANNEL", "chromium")
     chromium = _patch_playwright(monkeypatch, tmp_path, RuntimeError("boom"))

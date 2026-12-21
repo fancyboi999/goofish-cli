@@ -89,13 +89,24 @@ def browser_launch_options() -> dict[str, Any]:
     return {"channel": channel} if channel else {}
 
 
-def _is_browser_missing(exc: Exception) -> bool:
+_BUNDLED_MISSING_HELP = (
+    "Playwright 自带 Chromium 未下载：先运行 `playwright install chromium`；"
+    "或设置 GOOFISH_CHROME_PATH=<浏览器可执行路径>。"
+)
+
+
+def _browser_missing_hint(exc: Exception) -> str | None:
+    """找不到浏览器时返回对应的修复提示，其他启动错误返回 None。
+
+    只认 Playwright 的两类“浏览器不存在”报错。不匹配泛化的 "playwright install"：
+    Linux 缺系统库时报错会提示 `playwright install-deps`，那不是缺浏览器，原样抛出。
+    """
     msg = str(exc)
-    return (
-        "is not found at" in msg  # channel 对应的发行版未安装
-        or "Executable doesn't exist" in msg  # bundled chromium 未下载
-        or "playwright install" in msg
-    )
+    if "Executable doesn't exist" in msg:  # 自带 Chromium 未下载，或版本与 Playwright 不符
+        return _BUNDLED_MISSING_HELP
+    if "is not found at" in msg:  # channel 对应的发行版未安装
+        return _BROWSER_HELP
+    return None
 
 
 def _display_executable(headless: bool) -> str | None:
@@ -258,12 +269,13 @@ async def goofish_page(
                         ],
                     )
                 except Exception as exc:
-                    if not _is_browser_missing(exc):
+                    hint = _browser_missing_hint(exc)
+                    if hint is None:
                         raise
                     first_line = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
                     raise BrowserNotFoundError(
-                        f"找不到可用的浏览器（{first_line}）。{_BROWSER_HELP}",
-                        hint=_BROWSER_HELP,
+                        f"找不到可用的浏览器（{first_line}）。{hint}",
+                        hint=hint,
                     ) from exc
                 try:
                     await context.add_cookies(pw_cookies)
