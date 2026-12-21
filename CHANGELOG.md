@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.12.1](https://github.com/fancyboi999/goofish-cli/compare/v0.12.0...v0.12.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **release:** pass MCP client timeout as seconds for SDK v2 ([#82](https://github.com/fancyboi999/goofish-cli/issues/82)) ([6b02553](https://github.com/fancyboi999/goofish-cli/commit/6b02553db92ee78389555bd94bd1909ef8801cde))
+
 ## [0.12.0](https://github.com/fancyboi999/goofish-cli/compare/v0.11.0...v0.12.0) (2026-12-21)
 
 
