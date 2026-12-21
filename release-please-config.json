@@ -36,6 +36,11 @@
           "path": ".mcp.json",
           "jsonpath": "$.mcpServers.goofish.args[1]"
         },
+        {
+          "type": "toml",
+          "path": "uv.lock",
+          "jsonpath": "$.package[?(@.name.value=='goofish-cli')].version"
+        },
         "README.md",
         "docs/mcp-setup.md"
       ]
