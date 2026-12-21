@@ -161,3 +161,15 @@ async def test_find_passport_frame_none_when_absent():
     page = _FakePage([_FakeFrame("https://www.goofish.com/login")])
     frame = await qr_login._find_passport_frame(page, timeout_ms=500)
     assert frame is None
+
+
+@pytest.mark.parametrize("exc_type", ["BrowserNotFoundError", "BrowserDisplayError"])
+def test_login_via_qr_surfaces_browser_setup_errors(exc_type):
+    """找不到浏览器 / 无显示器要带提示抛出，不能被吞成后续的"cookie 缺失"。"""
+    from goofish_cli.core import errors
+
+    exc = getattr(errors, exc_type)("GOOFISH_CHROME_CHANNEL hint")
+    with patch.object(qr_login, "asyncio") as mock_async:
+        mock_async.run.side_effect = _fake_run_raises(exc)
+        with pytest.raises(getattr(errors, exc_type), match="GOOFISH_CHROME_CHANNEL"):
+            qr_login.login_via_qr(timeout=5, persist=False)
