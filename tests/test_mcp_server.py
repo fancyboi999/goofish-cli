@@ -42,7 +42,7 @@ async def test_new_optional_schemas():
         "item_update": ["attr", "clear_attrs", "attributes_json"],
         "message_list_chats": ["fast", "exclude_system"],
     }.items():
-        schema = tools[name].inputSchema
+        schema = tools[name].input_schema
         assert set(params) <= schema["properties"].keys()
         assert not set(params) & set(schema.get("required", []))
         for param in params:
@@ -64,8 +64,9 @@ def inline_tools(monkeypatch):
 
 async def test_legacy_update_dry_run(inline_tools):
     mcp_server._register_all()
-    _, result = await mcp_server.mcp.call_tool(
+    call = await mcp_server.mcp.call_tool(
         "item_update", {"item_id": "123", "price": 1, "dry_run": True}
     )
+    result = call.structured_content
     assert result["ok"]
     assert result["data"]["would_overwrite"] == {"itemPriceDTO": {"priceInCent": "100"}}

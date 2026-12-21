@@ -1,4 +1,7 @@
-"""FastMCP 入口。扫描同一 registry → 每个 Command 注册为 @mcp.tool()。
+"""MCP stdio 入口（mcp SDK v2 的 MCPServer）。扫描同一 registry → 每个 Command 注册为 @mcp.tool()。
+
+协议：新客户端走 2026-07-28（无握手），旧客户端走 initialize 握手（2024-11-05 ~ 2025-11-25），
+由 SDK 自动协商。
 
 启动（推荐）：`uvx goofish-cli`  —— uvx 按 command 名找包，`goofish-cli` 匹配 PyPI
 包名，一行搞定。Claude Code 配置:
@@ -25,13 +28,14 @@ import os
 import sys
 from typing import Any
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
-from goofish_cli.core import GoofishError, iter_commands
+from goofish_cli import __version__
+from goofish_cli.core import GoofishError, browser_host, iter_commands
 from goofish_cli.core.errors import PartialResultError
 from goofish_cli.core.registry import discover
 
-mcp = FastMCP("goofish")
+mcp = MCPServer("goofish", version=__version__)
 
 # 常驻流式命令会直接向 stdout 写入 JSONL，会破坏 MCP stdio JSON-RPC 帧协议，严禁暴露。
 _MCP_ALWAYS_EXCLUDED = frozenset({"message_watch"})
@@ -86,7 +90,7 @@ def _register_all() -> None:
 def _register_one(cmd) -> None:
     """把一条 registry Command 注册为 MCP tool，保留参数签名。
 
-    handler 是 async（FastMCP 要求），但 registry 里的 cmd.func 是同步函数——
+    handler 是 async（保持在 MCP 事件循环上做错误包裹），但 registry 里的 cmd.func 是同步函数——
     其中有些（`message list-chats --watch-secs` / `search items` / `item view`）
     内部用 `asyncio.run(...)` 驱动 async 逻辑。直接 `cmd.func(**kwargs)` 会在
     MCP 的事件循环里再起一个 event loop，触发 `RuntimeError: asyncio.run() cannot
@@ -127,7 +131,13 @@ def main() -> None:
         raise SystemExit(2)
 
     _register_all()
-    mcp.run()
+    # 沙箱已有常驻浏览器，不再叠加进程内复用。
+    if os.environ.get("GOOFISH_DESKTOP_SANDBOX") != "1":
+        browser_host.start()
+    try:
+        mcp.run()
+    finally:
+        browser_host.stop()
 
 
 if __name__ == "__main__":

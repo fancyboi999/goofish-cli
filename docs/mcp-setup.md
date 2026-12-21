@@ -113,6 +113,19 @@ stdio server 默认隐藏 `auth_login`、`auth_reset_guard`、`skills_install` �
 
 `goofish sandbox mcp` 会把这四个变量按名称转发进沙箱容器，过滤在容器内的 server 生效。
 
+### 浏览器复用
+
+`search_items`、`item_view` 需要打开浏览器。一次性 CLI 每次调用都启动并关闭一个独立的 Chrome；MCP server 是常驻进程，会在进程内复用同一个 Chrome，每次调用开一个新标签页，用完关闭标签页。连续调用不再反复弹出和关闭窗口，并发调用各用各的标签页。
+
+- 没有调用在使用浏览器，且空闲超过 `GOOFISH_MCP_BROWSER_IDLE_SECS` 秒（默认 300）时自动关闭；下次调用重新启动。设为 `0` 恢复每次独立启动。
+- 登录账号变化、窗口被手动关闭时，下次调用自动重新启动。
+- 扫码登录和登录态刷新仍使用独立浏览器，不读写共享浏览器的登录态。
+- 不开启远程调试端口，其他本机进程无法连接这个浏览器。沙箱模式本身已使用常驻浏览器，不受此设置影响。
+
+### 协议版本
+
+server 基于 MCP Python SDK v2：支持 2026-07-28 协议的客户端直接使用新协议，旧客户端通过 initialize 握手协商 2024-11-05 至 2025-11-25 的版本，无需配置。
+
 ## 首次使用
 
 1. 从 Chrome DevTools 导出 goofish.com cookie（JSON 数组）到本地文件

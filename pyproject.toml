@@ -28,9 +28,8 @@ dependencies = [
   "rich>=13.7",
   "pyyaml>=6.0",
   "tenacity>=8.2",
-  # v2 renames FastMCP to MCPServer and requires a server migration.
-  # Keep the existing FastMCP implementation on the maintained v1 line for now.
-  "mcp>=1.2,<2",
+  # v2 起才支持 2026-07-28 协议；服务端使用 v2 的 MCPServer 接口。
+  "mcp>=2.4,<3",
   "websockets>=13",
   "browser-cookie3>=0.20",
   "playwright>=1.58.0",

@@ -21,7 +21,7 @@ metadata:
 让 AI Agent 能像熟练卖家一样操作闲鱼：发商品、回消息、查风控、诊断店铺。
 
 你（Agent）在 OpenClaw / Claude Code / Cursor 里通过 MCP 看到的工具，都来自同一个
-`goofish` server（`FastMCP("goofish")`）。
+`goofish` server（`MCPServer("goofish")`）。
 
 ## 工具命名
 
