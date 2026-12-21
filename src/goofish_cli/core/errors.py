@@ -63,3 +63,7 @@ class PartialResultError(GoofishError):
 
 class BrowserDisplayError(GoofishError):
     """Headed browser has no usable display; preserve actionable refresh errors."""
+
+
+class BrowserNotFoundError(GoofishError):
+    """找不到可启动的浏览器（系统 Chrome 未装 / GOOFISH_CHROME_PATH 无效）。"""

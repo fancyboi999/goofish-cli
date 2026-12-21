@@ -5,6 +5,11 @@
 1. **用系统 Chrome**（`channel="chrome"`），不用 playwright 自带的 bundled chromium——
    bundled chromium 的 UA / CDP 指纹太"裸"，是风控高危目标；系统 Chrome 是真实用户
    每天在用的可执行，配上真实 cookies 后基本等同正常浏览。
+   无系统 Chrome 的服务器可显式覆盖（默认行为不变）：
+   - `GOOFISH_CHROME_PATH=/path/to/chrome`：用指定可执行（优先级最高）；
+   - `GOOFISH_CHROME_CHANNEL=chromium`：用 Playwright 自带的完整 Chromium（headless
+     时走 new headless，而非指纹更"裸"的 headless shell）；空串则完全交给 Playwright
+     默认；也可填其他 channel，如 `msedge` / `chrome-beta`。
 2. **每次调用独立 profile**（`~/.goofish-cli/profiles/chrome-<tmp>/`）：Chrome 一个
    `user_data_dir` 同时只能被一个进程打开（`SingletonLock`），固定路径会让并发调用
    （MCP 同时跑多个 tool / 用户手动并发）直接 ProfileInUse 起不来。所以每次 tmp 一个
@@ -35,7 +40,7 @@ from typing import Any
 from loguru import logger
 
 from goofish_cli.core.cookie_types import CookieRecord
-from goofish_cli.core.errors import BrowserDisplayError
+from goofish_cli.core.errors import BrowserDisplayError, BrowserNotFoundError
 from goofish_cli.core.session import Session
 
 PROFILES_PARENT = Path.home() / ".goofish-cli" / "profiles"
@@ -50,6 +55,47 @@ _DISPLAY_HELP = (
     "Linux 无可用显示器：请安装 xvfb，或使用 xvfb-run 启动命令，"
     "或设置 GOOFISH_HEADLESS=1（headless 可能触发平台风控）。"
 )
+
+
+_DEFAULT_CHANNEL = "chrome"
+
+_BROWSER_HELP = (
+    "可选：安装 Google Chrome；或设置 GOOFISH_CHROME_PATH=<浏览器可执行路径>；"
+    "或设置 GOOFISH_CHROME_CHANNEL=chromium 使用 Playwright 自带 Chromium"
+    "（需先 `playwright install chromium`，指纹更易被风控）；"
+    "或使用 `goofish sandbox start`。"
+)
+
+
+def browser_launch_options() -> dict[str, Any]:
+    """按环境变量决定 launch 用 channel 还是 executable_path（二者互斥）。
+
+    - `GOOFISH_CHROME_PATH` 非空 → `{"executable_path": ...}`，忽略 channel；
+    - 否则 `GOOFISH_CHROME_CHANNEL`（未设置默认 `chrome`）原样作为 channel；
+      `chromium` 即 Playwright 自带 Chromium；空串 → 不传 channel。
+    """
+    path = os.environ.get("GOOFISH_CHROME_PATH", "").strip()
+    if path:
+        resolved = Path(path).expanduser()
+        if not resolved.is_file():
+            raise BrowserNotFoundError(
+                f"GOOFISH_CHROME_PATH 指向的浏览器不存在：{resolved}",
+                hint=_BROWSER_HELP,
+            )
+        if "GOOFISH_CHROME_CHANNEL" in os.environ:
+            logger.warning("同时设置了 GOOFISH_CHROME_PATH 与 GOOFISH_CHROME_CHANNEL，以 GOOFISH_CHROME_PATH 为准")
+        return {"executable_path": str(resolved)}
+    channel = os.environ.get("GOOFISH_CHROME_CHANNEL", _DEFAULT_CHANNEL).strip()
+    return {"channel": channel} if channel else {}
+
+
+def _is_browser_missing(exc: Exception) -> bool:
+    msg = str(exc)
+    return (
+        "is not found at" in msg  # channel 对应的发行版未安装
+        or "Executable doesn't exist" in msg  # bundled chromium 未下载
+        or "playwright install" in msg
+    )
 
 
 def _display_executable(headless: bool) -> str | None:
@@ -194,21 +240,31 @@ async def goofish_page(
         # 登录态解析失败时不创建 profile；成功后每次调用独立目录，避开 SingletonLock。
         profile_dir = Path(tempfile.mkdtemp(prefix="chrome-", dir=str(profiles_parent)))
         try:
+            launch_options = browser_launch_options()
             async with async_playwright() as pw:
-                context = await pw.chromium.launch_persistent_context(
-                    user_data_dir=str(profile_dir),
-                    channel="chrome",
-                    headless=headless,
-                    **({"env": display_env} if display_env is not None else {}),
-                    viewport={"width": viewport[0], "height": viewport[1]},
-                    locale="zh-CN",
-                    timezone_id="Asia/Shanghai",
-                    args=[
-                        "--disable-blink-features=AutomationControlled",
-                        "--no-default-browser-check",
-                        "--no-first-run",
-                    ],
-                )
+                try:
+                    context = await pw.chromium.launch_persistent_context(
+                        user_data_dir=str(profile_dir),
+                        **launch_options,
+                        headless=headless,
+                        **({"env": display_env} if display_env is not None else {}),
+                        viewport={"width": viewport[0], "height": viewport[1]},
+                        locale="zh-CN",
+                        timezone_id="Asia/Shanghai",
+                        args=[
+                            "--disable-blink-features=AutomationControlled",
+                            "--no-default-browser-check",
+                            "--no-first-run",
+                        ],
+                    )
+                except Exception as exc:
+                    if not _is_browser_missing(exc):
+                        raise
+                    first_line = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+                    raise BrowserNotFoundError(
+                        f"找不到可用的浏览器（{first_line}）。{_BROWSER_HELP}",
+                        hint=_BROWSER_HELP,
+                    ) from exc
                 try:
                     await context.add_cookies(pw_cookies)
                 except Exception as e:  # noqa: BLE001
