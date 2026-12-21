@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from goofish_cli.core import Strategy, command
 from goofish_cli.core.browser import auto_scroll, goofish_page
+from goofish_cli.core.browser_host import run_async
 from goofish_cli.core.errors import AuthRequiredError, GoofishError, PartialResultError
 from goofish_cli.core.search_data import normalize_search
 
@@ -487,7 +488,7 @@ async def _run(query: str, limit: int, pages: int) -> dict[str, Any]:
 )
 def search(query: str, limit: int = DEFAULT_LIMIT, pages: int = 1) -> dict[str, Any]:
     q = str(query).strip()
-    result = asyncio.run(_run(q, _normalize_limit(limit), _normalize_pages(pages)))
+    result = run_async(_run(q, _normalize_limit(limit), _normalize_pages(pages)))
     result["query"] = q
     return result
 
