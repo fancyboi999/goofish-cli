@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.12.0](https://github.com/fancyboi999/goofish-cli/compare/v0.11.0...v0.12.0) (2026-12-21)
+
+
+### Features
+
+* **browser:** support environments without system Chrome ([#77](https://github.com/fancyboi999/goofish-cli/issues/77)) ([#78](https://github.com/fancyboi999/goofish-cli/issues/78)) ([6815828](https://github.com/fancyboi999/goofish-cli/commit/6815828e36f26b7b748d10f5344e99bb8acd4e8c))
+
 ## [0.11.0](https://github.com/fancyboi999/goofish-cli/compare/v0.10.0...v0.11.0) (2026-12-21)
 
 
