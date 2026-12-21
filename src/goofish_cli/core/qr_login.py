@@ -31,6 +31,7 @@ from typing import Any
 from loguru import logger
 
 from goofish_cli.core.cookie_types import CookieRecord
+from goofish_cli.core.errors import BrowserDisplayError, BrowserNotFoundError
 from goofish_cli.core.session import resolve_cookie_path, write_cookies_json
 
 HOME_URL = "https://www.goofish.com/login"
@@ -179,12 +180,15 @@ def _resolve_timeout(timeout: int | None) -> int:
 def login_via_qr(*, timeout: int | None = None, persist: bool = True) -> list[CookieRecord]:
     """阻塞：起 Playwright 让用户扫码，成功返回 CookieRecord 列表（保留 domain/path）并可选写回磁盘。
 
-    空列表表示超时或 Playwright 异常（Chrome 未装等）。
+    空列表表示超时或 Playwright 其他异常。找不到浏览器 / 无显示器属于可操作的环境
+    配置问题，直接抛出带提示的异常，而不是被吞成"cookie 缺失"。
     """
     timeout = _resolve_timeout(timeout)
     try:
         records = asyncio.run(_login_via_qr_async(timeout))
-    except Exception as e:  # noqa: BLE001 — Playwright 起不来、Chrome 未装等都走这里
+    except (BrowserDisplayError, BrowserNotFoundError):
+        raise
+    except Exception as e:  # noqa: BLE001 — Playwright 起不来等都走这里
         logger.warning(f"QR 扫码登录失败：{e}")
         return []
 

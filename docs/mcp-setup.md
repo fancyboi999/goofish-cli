@@ -209,5 +209,6 @@ OpenClaw bundle 的默认 `.mcp.json` 仍是本机模式，本次没有增加 bu
 - 发布和更新的标题最多 30 个字符（中英文都按 1 个计），且不能含 emoji。实测平台会把超过 30 个字符的标题静默截断，含 emoji 的标题会被拒绝，因此本地提前报错。JPEG 上传在安装 Pillow 时自动纠正 EXIF 方向（`pip install "goofish-cli[images]"`）；未安装时原样上传，并记录 debug 日志。
 - `message_list_chats(fast=true)` / `message list-chats --fast` 跳过逐会话历史查询，保留 HTTP 和短时 WS 发现；`watch_secs=0` 可进一步关闭 WS。`exclude_system=true` / `--exclude-system` 仅过滤已有分类规则识别的非 0/1 类型，未知类型保留，并返回排除数量。默认行为不变。返回可用的 `item_id`、独立的 `owner_user_id` / `ext_user_id`；这些字段不能证明买卖角色，`role` 保持 `unknown`。
 - Linux 无 DISPLAY/WAYLAND_DISPLAY 时，默认有头浏览器通过 Xvfb 的 `-displayfd` 自动分配虚拟显示器，生命周期结束即清理，不修改全局 DISPLAY。缺少 Xvfb 时会提示安装 xvfb、使用 `xvfb-run`，或设置 `GOOFISH_HEADLESS=1`（可能触发平台风控）。登录态刷新也保留此提示。
+- 本机浏览器默认使用系统 Chrome（`channel="chrome"`）。没有系统 Chrome 的服务器/容器可设置 `GOOFISH_CHROME_CHANNEL=chromium` 使用 Playwright 自带 Chromium（需 `playwright install chromium`），或 `GOOFISH_CHROME_PATH=/path/to/chrome` 指定可执行文件（优先级更高）。找不到浏览器时报错会提示这两个变量；自动刷新登录态时仍以退出码 77 报出该提示。自带 Chromium 指纹更易触发风控，建议保持默认有头模式（Linux 无显示器时自动用 Xvfb）。
 
 CPV 的 `itemLabelExtList` 形状已由用户提供的真实 edit 成功及 editDetail 回读样本验证：包含 `channelCateId`、`isUserClick`、`labelType`、`from`、`text` 和 `properties="pid##属性名:vid##值名"`；更新原样保留未修改的标签，更换属性值时移除旧值的 `labelId`。已在真实账号上验证：带属性发布后，editDetail 回读到所选属性；更新属性后回读到新值。发布后立即编辑同样成功，没有观察到编辑冷却。
