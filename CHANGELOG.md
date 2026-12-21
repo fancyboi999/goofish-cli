@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.12.2](https://github.com/fancyboi999/goofish-cli/compare/v0.12.1...v0.12.2) (2026-12-21)
+
+
+### Documentation
+
+* update OpenClaw acceptance tool counts to 15 business tools ([#84](https://github.com/fancyboi999/goofish-cli/issues/84)) ([86be6f1](https://github.com/fancyboi999/goofish-cli/commit/86be6f145683ca17f50d0c5f35080e6ef43bd6e9))
+
 ## [0.12.1](https://github.com/fancyboi999/goofish-cli/compare/v0.12.0...v0.12.1) (2026-12-21)
 
 
