@@ -11,23 +11,16 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
-from datetime import timedelta
 from pathlib import Path
 
 
-async def handshake(version: str) -> int:
-    from mcp import ClientSession, StdioServerParameters
+async def mcp_handshake(params, *, timeout: float = 90) -> int:
+    """对一个 stdio MCP server 完成握手并检查核心工具，返回工具数。"""
+    from mcp import ClientSession
     from mcp.client.stdio import stdio_client
 
-    args = ["--refresh-package", "goofish-cli", "--default-index", "https://pypi.org/simple",
-            "--from", f"goofish-cli=={version}"]
-    result = subprocess.run(["uvx", *args, "goofish", "version"], check=True,
-                            capture_output=True, text=True, timeout=180)
-    if result.stdout.strip() != f"goofish-cli {version}":
-        raise ValueError("PyPI 安装后的 CLI 版本不一致")
-    params = StdioServerParameters(command="uvx", args=[*args, "goofish-cli"], env=os.environ.copy())
     async with stdio_client(params) as (reader, writer), ClientSession(
-        reader, writer, read_timeout_seconds=timedelta(seconds=90)
+        reader, writer, read_timeout_seconds=timeout
     ) as client:
         await client.initialize()
         tools = (await client.list_tools()).tools
@@ -36,6 +29,18 @@ async def handshake(version: str) -> int:
             raise ValueError("MCP 缺少核心工具")
         return len(tools)
 
+
+async def handshake(version: str) -> int:
+    from mcp import StdioServerParameters
+
+    args = ["--refresh-package", "goofish-cli", "--default-index", "https://pypi.org/simple",
+            "--from", f"goofish-cli=={version}"]
+    result = subprocess.run(["uvx", *args, "goofish", "version"], check=True,
+                            capture_output=True, text=True, timeout=180)
+    if result.stdout.strip() != f"goofish-cli {version}":
+        raise ValueError("PyPI 安装后的 CLI 版本不一致")
+    params = StdioServerParameters(command="uvx", args=[*args, "goofish-cli"], env=os.environ.copy())
+    return await mcp_handshake(params)
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
