@@ -17,6 +17,8 @@
    profile 持久化，我们每次用 `add_cookies` 从 `Session.load()` 灌。cookie 来源复用
    `Session.load()` 的三级兜底 —— `cookies.json` → `browser_cookie3` 自动从本机
    Chrome 抓 → `AuthRequiredError`，不在这里重复实现。
+   例外：MCP server 是常驻进程，会在进程内复用同一个浏览器（见 `browser_host`），
+   每次调用开新标签页，空闲一段时间后自动关闭。
 3. **默认 headful**：实测 headless chrome 的指纹（即便 channel=chrome）仍会被闲鱼判
    「非法访问」，返回"请使用正常浏览器访问"。要通过就必须以窗口模式启动。CI / 无桌面
    场景可 `GOOFISH_HEADLESS=1` 切回 headless（代价是可能被风控）。
@@ -212,7 +214,7 @@ async def goofish_page(
     cookies: dict | list | None = None,
     persist_session: bool = True,
 ) -> AsyncIterator[Any]:
-    """本机启动独立 profile；沙箱串行连接常驻浏览器，yield 出一个 `Page`。
+    """本机启动独立 profile（MCP 进程内复用常驻浏览器）；沙箱串行连接常驻浏览器，yield 出一个 `Page`。
 
     本机使用系统 Chrome；沙箱使用虚拟显示器上的 Chromium。
 
@@ -225,8 +227,6 @@ async def goofish_page(
             await page.goto("https://www.goofish.com/search?q=foo")
             ...
     """
-    from playwright.async_api import async_playwright
-
     sandbox = os.environ.get("GOOFISH_DESKTOP_SANDBOX") == "1"
     if sandbox:
         from goofish_cli.core.errors import GoofishError
@@ -240,6 +240,30 @@ async def goofish_page(
     if headless is None:
         # 默认 headful。CI 用户显式 GOOFISH_HEADLESS=1 切回（可能触发风控）。
         headless = os.environ.get("GOOFISH_HEADLESS") == "1"
+
+    from .browser_host import shared_page
+
+    # MCP 进程内：默认登录态的调用复用常驻浏览器，每次开新标签页。
+    # 显式传 cookies 的调用（扫码登录、刷新 token）要求隔离的登录态，仍走独立浏览器。
+    if cookies is None:
+        async with shared_page(headless=headless, viewport=viewport) as page:
+            if page is not None:
+                yield page
+                return
+
+    async with local_context(headless=headless, viewport=viewport, cookies=cookies) as context:
+        yield context.pages[0] if context.pages else await context.new_page()
+
+
+@asynccontextmanager
+async def local_context(
+    *,
+    headless: bool,
+    viewport: tuple[int, int],
+    cookies: dict | list | None,
+) -> AsyncIterator[Any]:
+    """在独立临时 profile 里启动本机 Chrome，注入登录态，退出时关闭并删除 profile。"""
+    from playwright.async_api import async_playwright
 
     with browser_display(headless) as display_env:
         profiles_parent = PROFILES_PARENT
@@ -278,17 +302,16 @@ async def goofish_page(
                         hint=hint,
                     ) from exc
                 try:
-                    await context.add_cookies(pw_cookies)
-                except Exception as e:  # noqa: BLE001
-                    logger.warning(f"注入 cookie 失败：{e}")
-
-                page = context.pages[0] if context.pages else await context.new_page()
-                # 隐藏 webdriver 特征（CDP 检测 cookie 外的最后一道门）
-                await page.add_init_script(
-                    "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
-                )
-                try:
-                    yield page
+                    try:
+                        await context.add_cookies(pw_cookies)
+                    except Exception as e:  # noqa: BLE001
+                        logger.warning(f"注入 cookie 失败：{e}")
+                    # 隐藏 webdriver 特征（CDP 检测 cookie 外的最后一道门）；
+                    # 挂在 context 上，复用浏览器时新开的标签页同样生效。
+                    await context.add_init_script(
+                        "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
+                    )
+                    yield context
                 finally:
                     await context.close()
         finally:

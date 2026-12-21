@@ -10,7 +10,7 @@
 ┌─────────────────────────────────────────────────────────────┐
 │  形态层（Surface）                                           │
 │  ├─ cli.py          Typer → registry 生成子命令树           │
-│  ├─ mcp_server.py   FastMCP → registry 注册 @mcp.tool()     │
+│  ├─ mcp_server.py   MCPServer → registry 注册 @mcp.tool()   │
 │  └─ skills/*        SKILL.md（v0.2 规划）                    │
 └─────────────────────────────────────────────────────────────┘
                              ▲

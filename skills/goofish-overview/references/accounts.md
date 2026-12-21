@@ -42,4 +42,5 @@ goto /bought 触发完整 session cookie 下发 → 合并回 session → 重试
 | `GOOFISH_HEADLESS=1` | 浏览器 headless（会触发风控，慎用） |
 | `GOOFISH_CHROME_CHANNEL=chromium` | 无系统 Chrome 时改用 Playwright 自带 Chromium（默认 `chrome`；空串不传 channel；指纹更易被风控） |
 | `GOOFISH_CHROME_PATH=/path/to/chrome` | 指定浏览器可执行路径，优先于 `GOOFISH_CHROME_CHANNEL` |
+| `GOOFISH_MCP_BROWSER_IDLE_SECS=N` | MCP 内共享浏览器空闲 N 秒后关闭（默认 300，0 = 每次独立启动） |
 | `GOOFISH_NO_CHROME_BOOTSTRAP=1` | 禁止从本机 Chrome 自动抓 cookie |
