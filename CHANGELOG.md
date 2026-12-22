@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.12.5](https://github.com/fancyboi999/goofish-cli/compare/v0.12.4...v0.12.5) (2026-12-22)
+
+
+### Bug Fixes
+
+* install from ClawHub with the publisher-qualified name ([#91](https://github.com/fancyboi999/goofish-cli/issues/91)) ([590f2ba](https://github.com/fancyboi999/goofish-cli/commit/590f2bad8b9407c5592f22987759bebc50d73eaa))
+
 ## [0.12.4](https://github.com/fancyboi999/goofish-cli/compare/v0.12.3...v0.12.4) (2026-12-22)
 
 
