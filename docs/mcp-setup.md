@@ -126,6 +126,12 @@ stdio server 默认隐藏 `auth_login`、`auth_reset_guard`、`skills_install` �
 
 server 基于 MCP Python SDK v2：支持 2026-07-28 协议的客户端直接使用新协议，旧客户端通过 initialize 握手协商 2024-11-05 至 2025-11-25 的版本，无需配置。
 
+工具结果遵循规范的错误约定：
+
+- 业务失败（登录失效、风控、限流、参数不合法、搜索未完成等）返回 `isError: true`，`structuredContent` 仍是 `{"ok": false, ...}`，搜索和发布未完成时保留部分 `data`。
+- 未知或被过滤的工具返回 JSON-RPC 错误 `-32602`，不是工具结果。
+- 只读工具带 `readOnlyHint: true`，写操作和管理命令为 `false`，客户端可据此决定是否需要确认。
+
 ## 首次使用
 
 1. 从 Chrome DevTools 导出 goofish.com cookie（JSON 数组）到本地文件

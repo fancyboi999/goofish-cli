@@ -194,3 +194,25 @@ async def test_missing_login_does_not_leave_temporary_profiles(monkeypatch, tmp_
         async with goofish_page():
             pytest.fail("没有登录态时不能启动浏览器")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_runtime_drops_restored_tabs_but_keeps_login_files(monkeypatch, tmp_path):
+    from contextlib import nullcontext
+
+    from goofish_cli.sandbox import runtime
+
+    default = tmp_path / ".goofish-cli" / "desktop-profile" / "Default"
+    (default / "Sessions").mkdir(parents=True)
+    (default / "Sessions" / "Session_1").write_bytes(b"tabs")
+    (default / "Cookies").write_bytes(b"login")
+    playwright = SimpleNamespace(chromium=SimpleNamespace(executable_path="/chrome"))
+    launched = []
+    monkeypatch.setattr(runtime.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(runtime, "sync_playwright", lambda: nullcontext(playwright))
+    monkeypatch.setattr(runtime.os, "execv", lambda path, args: launched.append(path))
+
+    runtime.main()
+
+    assert launched == ["/chrome"]
+    assert not (default / "Sessions").exists()
+    assert (default / "Cookies").read_bytes() == b"login"

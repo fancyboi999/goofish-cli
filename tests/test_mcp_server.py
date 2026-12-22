@@ -1,8 +1,13 @@
+import json
 from types import SimpleNamespace
 
 import pytest
+from mcp import Client, MCPError
+from mcp_types import INVALID_PARAMS
 
 from goofish_cli import mcp_server
+from goofish_cli.core.errors import PartialResultError, RiskControlError
+from goofish_cli.core.registry import Command
 
 
 def test_main_rejects_interactive_terminal(monkeypatch, capsys):
@@ -70,3 +75,67 @@ async def test_legacy_update_dry_run(inline_tools):
     result = call.structured_content
     assert result["ok"]
     assert result["data"]["would_overwrite"] == {"itemPriceDTO": {"priceInCent": "100"}}
+
+
+def _fake_command(monkeypatch, func):
+    """用一条假命令替换业务命令，经真实 SDK 客户端走完整的协议编解码。"""
+    server = mcp_server.GoofishMCPServer("goofish-test")
+    monkeypatch.setattr(mcp_server, "mcp", server)
+    mcp_server._register_one(
+        Command(namespace="fake", name="tool", description="d", func=func)
+    )
+    return server
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_business_failure_sets_is_error_and_keeps_payload(monkeypatch, mode):
+    def fail():
+        raise RiskControlError("需要人工验证")
+
+    async with Client(_fake_command(monkeypatch, fail), mode=mode) as client:
+        result = await client.call_tool("fake_tool", {})
+
+    expected = {"ok": False, "error_type": "RiskControlError", "message": "需要人工验证"}
+    assert result.is_error is True
+    assert result.structured_content == expected
+    assert json.loads(result.content[0].text) == expected
+
+
+async def test_partial_failure_sets_is_error_and_keeps_partial_data(monkeypatch):
+    def partial():
+        raise PartialResultError("第 2 页失败", {"items": [1]}, {"type": "timeout"})
+
+    async with Client(_fake_command(monkeypatch, partial)) as client:
+        result = await client.call_tool("fake_tool", {})
+
+    assert result.is_error is True
+    assert result.structured_content["ok"] is False
+    assert result.structured_content["data"] == {"items": [1]}
+    assert result.structured_content["error"] == {"type": "timeout"}
+
+
+async def test_success_is_not_error(monkeypatch):
+    async with Client(_fake_command(monkeypatch, lambda: {"x": 1})) as client:
+        result = await client.call_tool("fake_tool", {})
+    assert result.is_error is False
+    assert result.structured_content == {"ok": True, "data": {"x": 1}}
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_unknown_tool_is_protocol_error(monkeypatch, mode):
+    async with Client(_fake_command(monkeypatch, lambda: {}), mode=mode) as client:
+        with pytest.raises(MCPError) as exc_info:
+            await client.call_tool("nope", {})
+    assert exc_info.value.error.code == INVALID_PARAMS
+
+
+async def test_read_only_hint_matches_side_effects(monkeypatch):
+    monkeypatch.setenv("GOOFISH_MCP_INCLUDE_ADMIN", "1")
+    monkeypatch.setattr(mcp_server, "mcp", mcp_server.GoofishMCPServer("goofish-test"))
+    mcp_server._register_all()
+    tools = await mcp_server.mcp.list_tools()
+    writable = {t.name for t in tools if not t.annotations.read_only_hint}
+    assert writable == {
+        "auth_login", "auth_reset_guard", "skills_install", "media_upload",
+        "item_delete", "item_polish", "item_publish", "item_update", "message_send",
+    }

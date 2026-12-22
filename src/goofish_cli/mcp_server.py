@@ -24,18 +24,30 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import os
 import sys
 from typing import Any
 
+from mcp import MCPError
 from mcp.server.mcpserver import MCPServer
+from mcp_types import INVALID_PARAMS, CallToolResult, TextContent, ToolAnnotations
 
 from goofish_cli import __version__
 from goofish_cli.core import GoofishError, browser_host, iter_commands
 from goofish_cli.core.errors import PartialResultError
 from goofish_cli.core.registry import discover
 
-mcp = MCPServer("goofish", version=__version__)
+
+class GoofishMCPServer(MCPServer):
+    async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        # 规范要求未知工具走 JSON-RPC 协议错误；SDK 2.4 会把它包装成工具执行失败。
+        if self._tool_manager.get_tool(name) is None:
+            raise MCPError(INVALID_PARAMS, f"Unknown tool: {name}")
+        return await super().call_tool(name, arguments, context)
+
+
+mcp = GoofishMCPServer("goofish", version=__version__)
 
 # 常驻流式命令会直接向 stdout 写入 JSONL，会破坏 MCP stdio JSON-RPC 帧协议，严禁暴露。
 _MCP_ALWAYS_EXCLUDED = frozenset({"message_watch"})
@@ -87,6 +99,14 @@ def _register_all() -> None:
         _register_one(cmd)
 
 
+def _failure(payload: dict[str, Any]) -> CallToolResult:
+    """业务失败按规范标记 isError，同时保留 ok/error_type/data 供调用方读取。"""
+    text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return CallToolResult(
+        content=[TextContent(type="text", text=text)], structured_content=payload, is_error=True
+    )
+
+
 def _register_one(cmd) -> None:
     """把一条 registry Command 注册为 MCP tool，保留参数签名。
 
@@ -103,21 +123,25 @@ def _register_one(cmd) -> None:
     doc = cmd.description
     sig = inspect.signature(cmd.func)
 
-    async def handler(**kwargs: Any) -> dict[str, Any]:
+    async def handler(**kwargs: Any) -> dict[str, Any] | CallToolResult:
         try:
             result = await asyncio.to_thread(cmd.func, **kwargs)
             return {"ok": True, "data": result}
         except PartialResultError as e:
-            return {"ok": False, "data": e.data, "error": e.error, "message": str(e)}
+            return _failure({"ok": False, "data": e.data, "error": e.error, "message": str(e)})
         except GoofishError as e:
-            return {"ok": False, "error_type": type(e).__name__, "message": str(e)}
+            return _failure({"ok": False, "error_type": type(e).__name__, "message": str(e)})
 
     handler.__name__ = tool_name
     handler.__doc__ = doc
     # 输入沿用业务签名，输出是适配器的统一包裹，不能声明成业务层的 list。
     handler.__signature__ = sig.replace(return_annotation=dict[str, Any])  # type: ignore[attr-defined]
 
-    mcp.tool(name=tool_name, description=doc)(handler)
+    # 管理命令会改登录态、熔断状态或本机文件，但注册表没有把它们标成 write。
+    read_only = not cmd.write and tool_name not in _MCP_ADMIN_EXCLUDED
+    mcp.tool(
+        name=tool_name, description=doc, annotations=ToolAnnotations(read_only_hint=read_only)
+    )(handler)
 
 
 def main() -> None:
