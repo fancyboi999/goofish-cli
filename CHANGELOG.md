@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.12.4](https://github.com/fancyboi999/goofish-cli/compare/v0.12.3...v0.12.4) (2026-12-22)
+
+
+### Performance Improvements
+
+* drop the Node runtime and speed up chat listing by an order of magnitude ([#89](https://github.com/fancyboi999/goofish-cli/issues/89)) ([8c1b66e](https://github.com/fancyboi999/goofish-cli/commit/8c1b66ec9b4ad9eb0e6659a17d31580be9aa4638))
+
 ## [0.12.3](https://github.com/fancyboi999/goofish-cli/compare/v0.12.2...v0.12.3) (2026-12-22)
 
 
