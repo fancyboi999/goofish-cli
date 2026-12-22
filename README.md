@@ -163,11 +163,11 @@ claude /plugin marketplace add fancyboi999/goofish-cli
 ## OpenClaw / ClawHub
 
 OpenClaw `2026.6.1` 及以上可把本仓库作为 compatible bundle 加载。已发布到
-[ClawHub](https://clawhub.ai/plugins/openclaw-goofish)，安装：
+[ClawHub](https://clawhub.ai/fancyboi999/plugins/goofish)，从 ClawHub 安装需要 OpenClaw `2026.7.1` 及以上：
 
 <!-- x-release-please-start-version -->
 ```bash
-openclaw plugins install clawhub:openclaw-goofish
+openclaw plugins install clawhub:@fancyboi999/openclaw-goofish
 
 # 登录态由用户在终端初始化，不交给 Agent 覆盖
 uvx --from goofish-cli==0.12.4 goofish auth login --qr

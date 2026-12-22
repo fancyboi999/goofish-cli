@@ -34,6 +34,9 @@ clawhub package publish ./openclaw-goofish-<version>.tgz \
   --family bundle-plugin --bundle-format codex --host-targets openclaw --dry-run
 ```
 
+发布后在隔离配置里运行 `openclaw plugins install clawhub:@fancyboi999/openclaw-goofish`，确认用户能装上。
+注册名仍是 `openclaw-goofish`，但安装必须带作者前缀；不带前缀的名字只能解析到官方插件。
+
 `openclaw.plugin.json` 只提供 ClawHub 包身份和空配置 schema；实际运行入口仍是
 `.codex-plugin/plugin.json` 和 `.mcp.json`，`package.json` 不得增加 `openclaw.extensions`。
 工具过滤必须通过 `openclaw agent --local` 的 embedded-agent 会话 trajectory 验证；

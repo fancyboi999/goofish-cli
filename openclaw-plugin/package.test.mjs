@@ -40,7 +40,10 @@ test("keeps the OpenClaw package aligned with goofish-cli", () => {
   assert.ok(Array.isArray(bundleManifest.interface.defaultPrompt));
   assert.ok(bundleManifest.interface.defaultPrompt.length > 0);
   assert.equal(packageJson.openclaw.extensions, undefined);
-  assert.equal(packageJson.openclaw.install.clawhubSpec, "clawhub:openclaw-goofish");
+  assert.equal(
+    packageJson.openclaw.install.clawhubSpec,
+    "clawhub:@fancyboi999/openclaw-goofish",
+  );
   assert.equal(packageJson.openclaw.install.defaultChoice, "clawhub");
   assert.equal(packageJson.openclaw.install.minHostVersion, ">=2026.6.1");
   assert.equal(packageJson.openclaw.compat.pluginApi, ">=2026.6.1");
@@ -57,6 +60,14 @@ test("keeps the OpenClaw package aligned with goofish-cli", () => {
     "message_watch",
     "skills_install",
   ]);
+});
+
+test("documents the same ClawHub install spec as the package", () => {
+  for (const path of ["../README.md", "../docs/mcp-setup.md"]) {
+    const doc = readFileSync(new URL(path, import.meta.url), "utf8");
+    const specs = [...doc.matchAll(/openclaw plugins install (clawhub:\S+)/g)].map((m) => m[1]);
+    assert.deepEqual(specs, [packageJson.openclaw.install.clawhubSpec], path);
+  }
 });
 
 test("documents host-specific MCP tool names", () => {
