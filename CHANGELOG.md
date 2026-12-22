@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.12.3](https://github.com/fancyboi999/goofish-cli/compare/v0.12.2...v0.12.3) (2026-12-22)
+
+
+### Bug Fixes
+
+* align MCP errors with 2026-07-28, restore `auth login <path>`, stop sandbox tab buildup ([#87](https://github.com/fancyboi999/goofish-cli/issues/87)) ([01f7fc5](https://github.com/fancyboi999/goofish-cli/commit/01f7fc52c6f745e3a3f9c5e607c7cf8337d2bdf9))
+
 ## [0.12.2](https://github.com/fancyboi999/goofish-cli/compare/v0.12.1...v0.12.2) (2026-12-21)
 
 
