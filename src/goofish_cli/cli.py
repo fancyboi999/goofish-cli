@@ -100,6 +100,8 @@ def _wrap(cmd: Command):
         )
     ]
     wrapper.__signature__ = sig.replace(parameters=new_params)  # type: ignore[attr-defined]
+    # 新版 Typer 优先读 __annotations__；functools.wraps 复制的原注解没有上面加的 Argument 标记。
+    wrapper.__annotations__ = {p.name: p.annotation for p in new_params}
     return wrapper
 
 
