@@ -2,18 +2,23 @@
 
 ## OpenClaw / ClawHub
 
-要求：OpenClaw `2026.6.1` 及以上，且 PATH 中可以执行 `uvx`。
+要求：OpenClaw `2026.6.1` 及以上，且 PATH 中可以执行 `uvx`。从 ClawHub 安装需要
+OpenClaw `2026.7.1` 及以上；`2026.6.x` 请升级，或使用下面的本地安装。
 
-ClawHub 发布后安装：
+从 ClawHub 安装：
 
 <!-- x-release-please-start-version -->
 ```bash
-openclaw plugins install clawhub:openclaw-goofish
+openclaw plugins install clawhub:@fancyboi999/openclaw-goofish
 uvx --from goofish-cli==0.12.4 goofish auth login --qr
 openclaw plugins inspect goofish --json
 openclaw gateway restart
 ```
 <!-- x-release-please-end -->
+
+包名必须带 `@fancyboi999/` 前缀。ClawHub 把不带前缀的名字留给官方插件，
+`clawhub:openclaw-goofish` 会报 `Package not found on ClawHub`。以前用不带前缀的名字安装过的，
+用上面的命令加 `--force` 重装一次，之后 `openclaw plugins update goofish` 即可正常更新。
 
 本地开发使用 link 安装：
 
