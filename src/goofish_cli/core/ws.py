@@ -8,7 +8,7 @@
 - 心跳 /!（15s）
 - 下行 ack（code=200 回包，透传 mid/sid/app-key/ua/dt）
 - 上行业务帧：send_msg / list_user_messages / create_chat
-- 收包解密回退（syncPushPackage.data[].data → json 或 decrypt）
+- 收包解密回退（syncPushPackage.data[].data → json 或 msgpack）
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from websockets.asyncio.client import ClientConnection
 
 from goofish_cli.core.errors import GoofishError
 from goofish_cli.core.session import Session
-from goofish_cli.core.sign import decrypt, generate_mid, generate_uuid
+from goofish_cli.core.sign import decode_push, generate_mid, generate_uuid
 from goofish_cli.core.token import IM_APP_KEY, get_access_token
 
 WS_URL = "wss://wss-goofish.dingtalk.com/"
@@ -403,7 +403,11 @@ def parse_newest_conversation(item: Any) -> dict[str, Any] | None:
 
 
 async def collect_session_cids(
-    session: Session, duration: float = 5.0, *, newest_limit: int = 0
+    session: Session,
+    duration: float = 5.0,
+    *,
+    newest_limit: int = 0,
+    settle_secs: float | None = None,
 ) -> list[dict[str, Any]]:
     """连 WS + /reg + ackDiff(pts=0)，收 duration 秒，返回所有发现到的 session cid。
 
@@ -413,15 +417,16 @@ async def collect_session_cids(
     - 当 `newest_limit > 0` 时，在 `/s/vulcan` 就绪后发起一次有界的
       `/r/Conversation/listNewest`（`[0, newest_limit]`），补齐手机端最近新聊。
 
+    传入 `settle_secs` 时，listNewest 已应答且连续这么久没有新帧就提前结束；
+    积压推送在连接就绪后一次性到达，不必等满 duration。
+
     返回会话标识、类型、商品、消息时间通知和参加者线索。调用方结合当前账号与
     最近消息页确认身份。itemSellerId 与 squadName 不用于对端身份推断。
     """
     token = await asyncio.to_thread(get_access_token, session)
     acc: dict[str, dict[str, Any]] = {}
     newest_mid: str | None = None
-    # 关键：extract_push_messages 可能经 pyexecjs 同步拉起多个 node 子进程解码旧协议包，
-    # 若在 WS recv 循环内同步解密，会把时间窗全部吃光导致漏读紧随其后的 /s/vulcan 与 listNewest。
-    # 因此先缓存原始推送帧，待 WS 收帧结束后统一解码合并。
+    # 先缓存原始推送帧，收帧结束后统一解码，避免大批积压推送占用收帧时间窗。
     push_frames: list[dict[str, Any]] = []
 
     async with connect(session) as ws:
@@ -461,12 +466,14 @@ async def collect_session_cids(
 
         hb = asyncio.create_task(heartbeat_loop(ws))
         deadline = time.time() + duration
+        newest_done = False
         try:
             while time.time() < deadline:
+                wait = max(0.1, deadline - time.time())
+                if newest_done and settle_secs is not None:
+                    wait = min(wait, settle_secs)
                 try:
-                    raw = await asyncio.wait_for(
-                        ws.recv(), timeout=max(0.1, deadline - time.time())
-                    )
+                    raw = await asyncio.wait_for(ws.recv(), timeout=wait)
                 except TimeoutError:
                     break
                 try:
@@ -480,6 +487,7 @@ async def collect_session_cids(
                     await ws.send(json.dumps(build_ack(msg)))
 
                 if newest_mid and frame_mid == newest_mid:
+                    newest_done = True
                     if msg.get("code") == 200 and isinstance(msg.get("body"), list):
                         for raw_conv in msg["body"]:
                             parsed = parse_newest_conversation(raw_conv)
@@ -604,7 +612,7 @@ async def list_user_messages(
 
 
 def _decode_one(raw: str) -> dict[str, Any] | None:
-    """三种解码尝试：明文 JSON → base64(JSON) → decrypt。"""
+    """三种解码尝试：明文 JSON → base64(JSON) → base64(MessagePack)。"""
     if not isinstance(raw, str):
         return None
     try:
@@ -616,16 +624,16 @@ def _decode_one(raw: str) -> dict[str, Any] | None:
     except Exception:  # noqa: BLE001
         pass
     try:
-        return json.loads(decrypt(raw))
+        return decode_push(raw)
     except Exception as e:  # noqa: BLE001
-        logger.debug(f"decrypt push failed: {e}")
+        logger.debug(f"decode push failed: {e}")
         return None
 
 
 def extract_push_messages(msg: dict[str, Any]) -> list[dict[str, Any]]:
     """解析 /s/vulcan 推送包。**一帧可能包含多条 push**（实测 32 条/帧很常见）。
 
-    三种编码尝试：明文 JSON / base64(JSON) / decrypt。任一成功即收录。
+    三种编码尝试：明文 JSON / base64(JSON) / base64(MessagePack)。任一成功即收录。
     """
     try:
         data_list = msg["body"]["syncPushPackage"]["data"]
@@ -654,7 +662,7 @@ def extract_incoming_text(decoded: dict[str, Any]) -> dict[str, Any] | None:
 
     两种格式兼容：
     - 新 web 端（base64(JSON)）：顶层有 operation.content.contentType + sessionId
-    - 老协议（decrypt 返回）：message["1"]["10"] 挂 reminder*/sender*/cid
+    - 老协议（MessagePack）：message["1"]["10"] 挂 reminder*/sender*/cid
     """
     # —— 新格式 ——
     op = decoded.get("operation") if isinstance(decoded, dict) else None
@@ -692,7 +700,7 @@ def extract_incoming_text(decoded: dict[str, Any]) -> dict[str, Any] | None:
             "send_message": text,
         }
 
-    # —— 老格式（decrypt 后嵌套带正文）——
+    # —— 老格式（MessagePack，嵌套带正文）——
     one = decoded.get("1") if isinstance(decoded, dict) else None
     if isinstance(one, dict):
         node = one.get("10")

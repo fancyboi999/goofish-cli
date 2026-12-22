@@ -34,7 +34,7 @@
                              │ call / acquire / watch
 ┌─────────────────────────────────────────────────────────────┐
 │  Core 层（Infra）                                            │
-│  core/sign.py       pyexecjs → goofish_js_version_2.js      │
+│  core/sign.py       MTOP 签名 + IM 消息号 + 推送解码       │
 │  core/session.py    cookie 加载 + requests.Session          │
 │  core/mtop.py       统一 mtop 调用 + 错误分类               │
 │  core/limiter.py    账号业务桶限流（经营/媒体分开）          │

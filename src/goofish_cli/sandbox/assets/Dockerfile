@@ -1,6 +1,6 @@
 FROM mcr.microsoft.com/playwright/python:v1.58.0-noble@sha256:678457c4c323b981d8b4befc57b95366bb1bb6aa30057b1269f6b171e8d9975a
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends fluxbox x11vnc novnc websockify x11-utils fonts-noto-cjk nodejs && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends fluxbox x11vnc novnc websockify x11-utils fonts-noto-cjk && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt /opt/requirements.txt
 RUN python -m venv --without-pip /opt/venv && pip --python /opt/venv/bin/python install --no-cache-dir -r /opt/requirements.txt playwright==1.58.0 hatchling
 COPY package /opt/goofish
