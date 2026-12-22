@@ -131,10 +131,14 @@ def _enrich(
         row.update(metadata_status="partial", metadata_missing=missing)
 
 
+_DEFAULT_WATCH_SECS = 5.0
+_SETTLE_SECS = 1.0
+
+
 async def _snapshot(
     session: Session,
     baseline: list[dict[str, Any]],
-    watch_secs: float,
+    watch_secs: float | None,
     timeout: float,
     *,
     fast: bool = False,
@@ -144,11 +148,16 @@ async def _snapshot(
     participants: dict[str, list[str]] = {}
     errors: list[dict[str, str]] = []
     discovered = 0
-    if watch_secs:
+    # 未指定时长：积压推送到齐即止；显式指定则监听满时长，便于捕捉期间的新会话。
+    duration = _DEFAULT_WATCH_SECS if watch_secs is None else watch_secs
+    if duration:
         try:
-            async with asyncio.timeout(watch_secs + 15):
+            async with asyncio.timeout(duration + 15):
                 pushed = await collect_session_cids(
-                    session, duration=watch_secs, newest_limit=newest_limit
+                    session,
+                    duration=duration,
+                    newest_limit=newest_limit,
+                    settle_secs=_SETTLE_SECS if watch_secs is None else None,
                 )
             for item in pushed:
                 cid = normalize_id(item["cid"])
@@ -207,14 +216,13 @@ async def _snapshot(
     ],
 )
 def list_chats(
-    fetch_num: int = 50, watch_secs: float = 5.0, timeout: float = 30.0,
+    fetch_num: int = 50, watch_secs: float | None = None, timeout: float = 30.0,
     fast: bool = False, exclude_system: bool = False
 ) -> dict[str, Any]:
     if (
         fetch_num < 1
-        or watch_secs < 0
+        or (watch_secs is not None and not 0 <= watch_secs < math.inf)
         or timeout <= 0
-        or not math.isfinite(watch_secs)
         or not math.isfinite(timeout)
     ):
         raise GoofishError("fetch-num 和 timeout 必须大于 0，watch-secs 不得为负")
@@ -246,7 +254,7 @@ def list_chats(
         "total": len(rows),
         "from_baseline": len(baseline),
         "from_watch": discovered,
-        "ws_enabled": watch_secs > 0,
+        "ws_enabled": watch_secs != 0,
         "enumeration_complete": False,
         "enumeration_note": "HTTP 与短时 WS 是有界会话发现，不能保证覆盖所有历史会话",
         "metadata_complete": not fast and not errors

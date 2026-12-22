@@ -18,8 +18,20 @@ from goofish_cli.core.errors import GoofishError
 from goofish_cli.core.session import Session
 from goofish_cli.core.sign import generate_mid
 from goofish_cli.core.token import get_access_token
-from goofish_cli.core.ws import connect, heartbeat_loop, recv_ack, register, wait_ready
+from goofish_cli.core.ws import (
+    _recv_json,
+    build_ack,
+    connect,
+    heartbeat_loop,
+    recv_ack,
+    register,
+    wait_ready,
+)
 
+# 同一连接上同时在途的消息页请求数。实测 8 路连续两次运行会被服务端以 code=400 限流。
+_RECENT_CONCURRENCY = 3
+_PAGE_TIMEOUT = 10.0
+_REJECT_BACKOFF = 1.0
 _SHANGHAI_TZ = timezone(timedelta(hours=8))
 # 系统提示（contentType 14）的文案可能内嵌 <a> 链接标签。
 _TAG_RE = re.compile(r"<[^>]*>")
@@ -152,8 +164,7 @@ async def history_connection(session: Session) -> AsyncIterator[Any]:
                 await heartbeat
 
 
-async def read_page(ws: Any, cid: str, cursor: Any, page_size: int) -> dict[str, Any]:
-    mid = generate_mid()
+async def _send_page_request(ws: Any, mid: str, cid: str, cursor: Any, page_size: int) -> None:
     await ws.send(
         json.dumps(
             {
@@ -163,7 +174,9 @@ async def read_page(ws: Any, cid: str, cursor: Any, page_size: int) -> dict[str,
             }
         )
     )
-    ack = await recv_ack(ws, mid, timeout=10.0)
+
+
+def _page_body(ack: dict[str, Any] | None) -> dict[str, Any]:
     if ack is None:
         raise GoofishError("读取消息页超时")
     if ack.get("code") != 200:
@@ -172,6 +185,26 @@ async def read_page(ws: Any, cid: str, cursor: Any, page_size: int) -> dict[str,
     if not isinstance(body, dict) or not isinstance(body.get("userMessageModels"), list):
         raise GoofishError("消息页响应缺少 userMessageModels")
     return body
+
+
+async def read_page(ws: Any, cid: str, cursor: Any, page_size: int) -> dict[str, Any]:
+    mid = generate_mid()
+    await _send_page_request(ws, mid, cid, cursor, page_size)
+    return _page_body(await recv_ack(ws, mid, timeout=_PAGE_TIMEOUT))
+
+
+async def _dispatch_acks(ws: Any, waiting: dict[str, asyncio.Future[dict[str, Any]]]) -> None:
+    """连接上唯一的接收者：按 mid 把响应交给对应请求，其余下行帧回 ack。"""
+    while True:
+        frame = await _recv_json(ws, timeout=3.0)
+        if frame is None:
+            continue
+        future = waiting.pop(str((frame.get("headers") or {}).get("mid")), None)
+        if future is None:
+            with suppress(Exception):
+                await ws.send(json.dumps(build_ack(frame)))
+        elif not future.done():
+            future.set_result(frame)
 
 
 async def read_history(
@@ -214,7 +247,7 @@ async def read_history(
 async def recent_messages(
     session: Session, cids: list[str], timeout: float = 30.0
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, str]]:
-    """单连接逐会话取最近一页；失败保留已读摘要，并明确未完成的会话。"""
+    """单连接有限并发取各会话最近一页；失败保留已读摘要，并明确未完成的会话。"""
     histories: dict[str, list[dict[str, Any]]] = {}
     errors: dict[str, str] = {}
     pending = list(dict.fromkeys(normalize_id(cid) for cid in cids))
@@ -222,12 +255,56 @@ async def recent_messages(
         return histories, errors
     try:
         async with asyncio.timeout(timeout), history_connection(session) as ws:
-            for cid in pending:
-                try:
-                    body = await read_page(ws, cid, 9007199254740991, 20)
-                    histories[cid] = [parse_message(m, cid) for m in body["userMessageModels"]]
-                except GoofishError as exc:
-                    errors[cid] = str(exc)
+            waiting: dict[str, asyncio.Future[dict[str, Any]]] = {}
+            slots = asyncio.Semaphore(_RECENT_CONCURRENCY)
+            rejected: list[str] = []
+
+            async def read(cid: str) -> None:
+                async with slots:
+                    mid = generate_mid()
+                    future = waiting[mid] = asyncio.get_running_loop().create_future()
+                    try:
+                        await _send_page_request(ws, mid, cid, 9007199254740991, 20)
+                        try:
+                            ack = await asyncio.wait_for(future, _PAGE_TIMEOUT)
+                        except TimeoutError:
+                            ack = None
+                        if ack is not None and ack.get("code") == 400:
+                            rejected.append(cid)
+                        body = _page_body(ack)
+                        histories[cid] = [parse_message(m, cid) for m in body["userMessageModels"]]
+                    except GoofishError as exc:
+                        errors[cid] = str(exc)
+                    finally:
+                        waiting.pop(mid, None)
+
+            # 接收者只会因连接断开而结束；它或任一请求异常时立即失败，不让其余请求各等一次超时。
+            receiver = asyncio.create_task(_dispatch_acks(ws, waiting))
+
+            async def read_all() -> None:
+                await asyncio.gather(*readers)
+                if not rejected:
+                    return
+                # 疑似限流：退避后逐个重试一次；再被拒绝就停手，保留其余会话的失败状态。
+                retry = rejected.copy()
+                rejected.clear()
+                await asyncio.sleep(_REJECT_BACKOFF)
+                for cid in retry:
+                    await read(cid)
+                    if rejected:
+                        return
+                    if cid in histories:
+                        errors.pop(cid, None)
+
+            readers = [asyncio.create_task(read(cid)) for cid in pending]
+            finished = asyncio.create_task(read_all())
+            try:
+                await asyncio.wait({receiver, finished}, return_when=asyncio.FIRST_COMPLETED)
+                await (finished if finished.done() else receiver)
+            finally:
+                for task in (receiver, finished, *readers):
+                    task.cancel()
+                await asyncio.gather(receiver, finished, *readers, return_exceptions=True)
     except (TimeoutError, ConnectionClosed, OSError, InvalidHandshake, GoofishError) as exc:
         reason = str(exc) if isinstance(exc, GoofishError) else "会话摘要读取超时或连接断开"
         errors.update(

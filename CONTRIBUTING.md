@@ -11,13 +11,6 @@ uv venv --python 3.11
 uv pip install -e ".[dev]"
 ```
 
-运行时依赖 Node.js（`pyexecjs` 跑签名 JS）：
-
-```bash
-brew install node       # macOS
-sudo apt install nodejs # Debian/Ubuntu
-```
-
 ## 验证
 
 ```bash
