@@ -14,10 +14,8 @@ uv pip install -e ".[dev]"
 ## 验证
 
 ```bash
-uv run pytest
-uv run ruff check src tests
-npm test
-npm run pack:check
+uv run pytest             # 写代码时随手跑，几秒
+python3 scripts/check.py  # 提交前跑：和 CI、发布流程完全相同的全部检查
 ```
 
 改动 OpenClaw bundle 时还要用隔离配置做一次 link 或打包后的 `.tgz` archive 安装，确认
@@ -62,11 +60,22 @@ PyPI 由程序自动维护版本 PR、验证、合并、生成 tag 并发布；C
 2. 函数加 `@command(namespace="...", name="...", description="...", strategy=..., columns=[...], write=True/False)` 装饰器
 3. 入参用 `typer.Option / typer.Argument` 声明
 4. 返回 `dict` / `list[dict]`，格式由 `--format` 渲染
-5. 写单测：纯函数逻辑（解析/编码/状态）用 pytest 覆盖。HTTP/WS 不要 mock 骨架，走真实 Session 的要标 `@pytest.mark.integration`。
+5. 按下面的「测试」一节补用例
 6. 跑一次真实 CLI 验证，贴输出到 PR
 
 新命令自动被 `registry()` 发现，同时对 MCP server 可见，代码**无需**改别的地方。文档要同步 README 命令表和
 `skills/goofish-overview/references/mcp-tools-index.md`，漏改时 `tests/test_docs_match_commands.py` 会失败。
+
+## 测试
+
+一条用例说明一件用户在乎、出错会造成损失的事，例如金额变了、发错会话、登录态被覆盖。
+
+- 从命令函数或 CLI/MCP 入口进，断言发给平台的请求或用户看到的结果。中间的函数怎么拆分不属于测试内容，重构不应该改测试。
+- 替身只放在进程边界，都在 `tests/conftest.py`：闲鱼网关（独立验签）、真实的本地 WebSocket 服务、浏览器标签页。不要 mock 自己的函数。
+- 修 bug 先写用例，在旧代码上确认它会失败，再修。
+- 写完把产品代码改坏一次（删掉判断、换掉单位），用例必须失败；改坏了还通过的用例不留。
+- 不等真实时间。单条用例超过 10 秒按失败处理，通常说明产品代码在干等。
+- 不写只能证明"代码没变"的用例，例如逐条核对常量、文案或内部函数返回值。
 
 ## 合规红线
 

@@ -6,7 +6,7 @@
 
 *Goofish (Xianyu) automation CLI · MCP-ready · Built for AI Agents*
 
-[![CI](https://github.com/fancyboi999/goofish-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/fancyboi999/goofish-cli/actions/workflows/ci.yml)
+[![CI](https://github.com/fancyboi999/goofish-cli/actions/workflows/release.yml/badge.svg)](https://github.com/fancyboi999/goofish-cli/actions/workflows/release.yml)
 [![PyPI version](https://img.shields.io/pypi/v/goofish-cli.svg)](https://pypi.org/project/goofish-cli/)
 [![Python](https://img.shields.io/pypi/pyversions/goofish-cli.svg)](https://pypi.org/project/goofish-cli/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](./LICENSE)

@@ -74,7 +74,7 @@ def _build_search_url(query: str) -> str:
     return f"https://www.goofish.com/search?q={quote(query)}"
 
 
-# 页面上下文里跑的 JS。抽出来做常量方便测试（`__test__` 导出）。
+# 页面上下文里跑的 JS。
 _EXTRACT_JS = r"""
 (limit) => (async () => {
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -491,17 +491,3 @@ def search(query: str, limit: int = DEFAULT_LIMIT, pages: int = 1) -> dict[str, 
     result = run_async(_run(q, _normalize_limit(limit), _normalize_pages(pages)))
     result["query"] = q
     return result
-
-
-__test__ = {
-    "MAX_LIMIT": MAX_LIMIT,
-    "MAX_PAGES": MAX_PAGES,
-    "AUTH_WALL_ATTEMPTS": AUTH_WALL_ATTEMPTS,
-    "_normalize_limit": _normalize_limit,
-    "_normalize_pages": _normalize_pages,
-    "_build_search_url": _build_search_url,
-    "_item_id_from_url": _item_id_from_url,
-    "_should_retry": _should_retry,
-    "_first_card_id": _first_card_id,
-    "_walk_pages": _walk_pages,
-}

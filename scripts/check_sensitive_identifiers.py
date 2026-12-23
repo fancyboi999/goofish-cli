@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reject account- and conversation-scoped identifiers in tracked text files."""
+"""Reject account- and conversation-scoped identifiers in tracked and not-yet-ignored text files."""
 
 from __future__ import annotations
 
@@ -43,18 +43,20 @@ def scan_text(text: str) -> list[tuple[int, str]]:
     return findings
 
 
-def tracked_files(repository: Path) -> list[Path]:
+def repository_files(repository: Path) -> list[Path]:
     output = subprocess.check_output(
-        ["git", "ls-files", "-z"], cwd=repository, text=False
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=repository, text=False
     )
-    return [repository / path.decode() for path in output.rstrip(b"\0").split(b"\0") if path]
+    paths = [repository / path.decode() for path in output.rstrip(b"\0").split(b"\0") if path]
+    # 本地删除但还没提交的文件仍在索引里。
+    return [path for path in paths if path.is_file()]
 
 
 def main() -> int:
     repository = Path(__file__).resolve().parents[1]
     findings: list[str] = []
 
-    for path in tracked_files(repository):
+    for path in repository_files(repository):
         data = path.read_bytes()
         if b"\0" in data:
             continue

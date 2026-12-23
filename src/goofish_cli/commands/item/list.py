@@ -120,9 +120,3 @@ def list_items(limit: int = 50) -> dict[str, Any]:
         it["rank"] = i + 1
 
     return {"items": items, "total": len(items)}
-
-
-__test__ = {
-    "_normalize_limit": _normalize_limit,
-    "_extract_item": _extract_item,
-}
