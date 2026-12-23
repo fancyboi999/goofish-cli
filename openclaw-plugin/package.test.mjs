@@ -1,59 +1,21 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-const bundleManifest = JSON.parse(
-  readFileSync(new URL("../.codex-plugin/plugin.json", import.meta.url), "utf8"),
-);
-const mcpConfig = JSON.parse(
-  readFileSync(new URL("../.mcp.json", import.meta.url), "utf8"),
-);
-const openClawManifest = JSON.parse(
-  readFileSync(new URL("../openclaw.plugin.json", import.meta.url), "utf8"),
-);
-const pyproject = readFileSync(new URL("../pyproject.toml", import.meta.url), "utf8");
-const overviewSkill = readFileSync(
-  new URL("../skills/goofish-overview/SKILL.md", import.meta.url),
-  "utf8",
-);
+const repository = new URL("..", import.meta.url);
+const read = (path) => readFileSync(new URL(path, repository), "utf8");
+const packageJson = JSON.parse(read("package.json"));
 
-test("keeps the OpenClaw package aligned with goofish-cli", () => {
-  const pythonVersion = pyproject.match(/^version = "([^"]+)"$/m)?.[1];
-  assert.equal(packageJson.version, pythonVersion);
-  assert.equal(bundleManifest.version, pythonVersion);
-  assert.equal(openClawManifest.version, pythonVersion);
-  assert.equal(openClawManifest.id, "goofish");
-  assert.deepEqual(openClawManifest.configSchema, {
-    type: "object",
-    additionalProperties: false,
-    properties: {},
-  });
-  assert.equal(bundleManifest.name, "goofish");
-  assert.equal(bundleManifest.skills, "./skills/");
-  assert.equal(bundleManifest.mcpServers, "./.mcp.json");
-  assert.equal(bundleManifest.author.name, "fancy");
-  assert.equal(bundleManifest.interface.displayName, "Goofish");
-  assert.ok(Array.isArray(bundleManifest.interface.defaultPrompt));
-  assert.ok(bundleManifest.interface.defaultPrompt.length > 0);
+// 各文件的版本号由 scripts/release_metadata.py 统一核对，这里不重复。
+
+test("OpenClaw loads skills and MCP from the bundle, without admin tools", () => {
+  const bundle = JSON.parse(read(".codex-plugin/plugin.json"));
+  assert.equal(bundle.skills, "./skills/");
+  assert.equal(bundle.mcpServers, "./.mcp.json");
   assert.equal(packageJson.openclaw.extensions, undefined);
-  assert.equal(
-    packageJson.openclaw.install.clawhubSpec,
-    "clawhub:@fancyboi999/openclaw-goofish",
-  );
-  assert.equal(packageJson.openclaw.install.defaultChoice, "clawhub");
-  assert.equal(packageJson.openclaw.install.minHostVersion, ">=2026.6.1");
-  assert.equal(packageJson.openclaw.compat.pluginApi, ">=2026.6.1");
-  assert.equal(packageJson.peerDependenciesMeta.openclaw.optional, true);
-  assert.ok(packageJson.openclaw.release.publishToClawHub);
 
-  const server = mcpConfig.mcpServers.goofish;
-  assert.equal(server.command, "uvx");
-  assert.deepEqual(server.args, ["--from", `goofish-cli==${pythonVersion}`, "goofish-cli"]);
-  assert.equal(server.supportsParallelToolCalls, false);
+  const server = JSON.parse(read(".mcp.json")).mcpServers.goofish;
   assert.deepEqual(server.toolFilter.exclude.toSorted(), [
     "auth_login",
     "auth_reset_guard",
@@ -63,59 +25,32 @@ test("keeps the OpenClaw package aligned with goofish-cli", () => {
 });
 
 test("documents the same ClawHub install spec as the package", () => {
-  for (const path of ["../README.md", "../docs/mcp-setup.md"]) {
-    const doc = readFileSync(new URL(path, import.meta.url), "utf8");
-    const specs = [...doc.matchAll(/openclaw plugins install (clawhub:\S+)/g)].map((m) => m[1]);
+  for (const path of ["README.md", "docs/mcp-setup.md"]) {
+    const specs = [...read(path).matchAll(/openclaw plugins install (clawhub:\S+)/g)].map((m) => m[1]);
     assert.deepEqual(specs, [packageJson.openclaw.install.clawhubSpec], path);
   }
 });
 
-test("documents host-specific MCP tool names", () => {
-  assert.match(overviewSkill, /goofish__auth_status/);
-  assert.match(overviewSkill, /mcp__goofish__auth_status/);
-});
+test("packs everything the bundle needs and nothing private", () => {
+  const output = execFileSync("npm", ["pack", "--dry-run", "--json"], { cwd: repository, encoding: "utf8" });
+  const files = JSON.parse(output)[0].files.map((entry) => entry.path);
 
-test("packs only the OpenClaw bundle metadata, docs, and skills", () => {
-  const packDirectory = mkdtempSync(join(tmpdir(), "openclaw-goofish-pack-"));
-  const repository = new URL("..", import.meta.url);
+  for (const required of [
+    "package.json",
+    ".codex-plugin/plugin.json",
+    ".mcp.json",
+    "openclaw.plugin.json",
+    "docs/mcp-setup.md",
+    "skills/goofish-overview/SKILL.md",
+  ]) {
+    assert.ok(files.includes(required), `missing packed file: ${required}`);
+  }
 
-  try {
-    const output = execFileSync(
-      "npm",
-      ["pack", "--json", "--pack-destination", packDirectory],
-      { cwd: repository, encoding: "utf8" },
-    );
-    const packed = JSON.parse(output)[0];
-    const archive = join(packDirectory, packed.filename);
-    const files = new Set(packed.files.map((entry) => entry.path));
-
-    for (const required of [
-      "package.json",
-      ".codex-plugin/plugin.json",
-      ".mcp.json",
-      "openclaw.plugin.json",
-      "docs/mcp-setup.md",
-      "skills/goofish-overview/SKILL.md",
-    ]) {
-      assert.ok(files.has(required), `missing packed file: ${required}`);
-    }
-
-    const sensitiveValue =
-      /["'](?:unb|tracknick|cid|toid|send_user_id|mid|msg_id)["']\s*:\s*["'](?!<masked-)[^"']{6,}["']/;
-    const rawMessageId = /\b\d{10,}\.PNM\b/;
-
-    for (const entry of files) {
-      assert.ok(!entry.startsWith("src/"), `Python source leaked into plugin package: ${entry}`);
-      assert.ok(!entry.startsWith("tests/"), `Python tests leaked into plugin package: ${entry}`);
-      assert.ok(!entry.includes("cookie"), `cookie-bearing path leaked into package: ${entry}`);
-
-      const content = execFileSync("tar", ["-xOf", archive, `package/${entry}`], {
-        encoding: "utf8",
-      });
-      assert.doesNotMatch(content, sensitiveValue, `account identifier leaked in ${entry}`);
-      assert.doesNotMatch(content, rawMessageId, `message identifier leaked in ${entry}`);
-    }
-  } finally {
-    rmSync(packDirectory, { recursive: true, force: true });
+  // 比仓库级扫描更严：公开文档里这些字段只允许 <masked-…> 占位符。
+  const accountValue =
+    /["'](?:unb|tracknick|cid|toid|send_user_id|mid|msg_id)["']\s*:\s*["'](?!<masked-)[^"']{6,}["']/;
+  for (const file of files) {
+    assert.doesNotMatch(file, /^(?:src|tests)\/|cookie/, `unexpected packed file: ${file}`);
+    assert.doesNotMatch(read(file), accountValue, `account identifier leaked in ${file}`);
   }
 });

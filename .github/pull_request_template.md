@@ -13,8 +13,7 @@
 
 ## 验证
 <!-- 必填。贴出你做了什么真实验证。光单测绿不算完成。 -->
-- [ ] `pytest` 全绿
-- [ ] `ruff check src tests` 无告警
+- [ ] `python3 scripts/check.py` 全部通过
 - [ ] 真实 CLI 跑通：`goofish <命令> ...` 的输出示例（粘贴在下方）
 
 ```

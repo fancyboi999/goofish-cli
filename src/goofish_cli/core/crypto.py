@@ -5,10 +5,12 @@
 """
 from __future__ import annotations
 
+import base64
 import getpass
 import hashlib
 import json
 import platform
+from functools import lru_cache
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -16,10 +18,15 @@ _SALT = b"goofish-cli-cookie-enc-v1"
 _ITERATIONS = 480_000
 
 
+@lru_cache(maxsize=1)
+def _derive_key(identity: str) -> bytes:
+    """同一身份的密钥不变，一次命令多次读写登录态时只派生一次。"""
+    dk = hashlib.pbkdf2_hmac("sha256", identity.encode(), _SALT, _ITERATIONS)
+    return base64.urlsafe_b64encode(dk)
+
+
 def _machine_key() -> bytes:
-    raw = f"{platform.node()}:{getpass.getuser()}:goofish-cli".encode()
-    dk = hashlib.pbkdf2_hmac("sha256", raw, _SALT, _ITERATIONS)
-    return __import__("base64").urlsafe_b64encode(dk)
+    return _derive_key(f"{platform.node()}:{getpass.getuser()}:goofish-cli")
 
 
 def encrypt_cookies(data: dict | list) -> bytes:

@@ -42,8 +42,8 @@ images = ["pillow>=13.0"]
 dev = [
   "pytest>=8.0",
   "pytest-asyncio>=0.23",
+  "pytest-timeout>=2.3",
   "ruff>=0.4",
-  "mypy>=1.10",
   "pillow>=13.0",
 ]
 
@@ -96,3 +96,5 @@ ignore = ["E501"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+# 用例都在毫秒级；跑到 10 秒说明产品代码在干等，按缺陷处理。
+timeout = 10

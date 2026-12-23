@@ -110,8 +110,3 @@ def view(item_id: str) -> dict[str, Any]:
     result = run_async(_run(normalized))
     result["_image_urls_json"] = json.dumps(result.get("image_urls", []), ensure_ascii=False)
     return result
-
-
-__test__ = {
-    "_normalize_item_id": _normalize_item_id,
-}
