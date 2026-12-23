@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.12.8](https://github.com/fancyboi999/goofish-cli/compare/v0.12.7...v0.12.8) (2026-12-23)
+
+
+### Bug Fixes
+
+* **message:** Python 3.11 上 list-chats 读完后不再卡满超时 ([#97](https://github.com/fancyboi999/goofish-cli/issues/97)) ([47dc263](https://github.com/fancyboi999/goofish-cli/commit/47dc263185a5f1a02eb7c3647ac330e3f98e55d4))
+
 ## [0.12.7](https://github.com/fancyboi999/goofish-cli/compare/v0.12.6...v0.12.7) (2026-12-23)
 
 
