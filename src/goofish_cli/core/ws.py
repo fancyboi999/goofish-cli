@@ -68,6 +68,8 @@ async def connect(session: Session) -> AsyncIterator[ClientConnection]:
         additional_headers=_handshake_headers(session),
         ping_interval=None,  # 禁用 WS ping，我们走 LWP /! 心跳
         max_size=4 * 1024 * 1024,
+        # 默认积压 16 帧就停止读取：收够数据后关闭时读不到服务端的关闭回应，要白等 10 秒。
+        max_queue=65536,
     ) as ws:
         yield ws
 
