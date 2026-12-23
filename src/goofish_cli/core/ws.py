@@ -152,7 +152,10 @@ def build_ack(msg: dict[str, Any]) -> dict[str, Any]:
 async def _recv_json(ws: ClientConnection, *, timeout: float) -> dict[str, Any] | None:
     """收一帧并解析成 dict。超时或非 JSON 返回 None。"""
     try:
-        raw = await asyncio.wait_for(ws.recv(), timeout=timeout)
+        # Python 3.11 的 wait_for 会吞掉与下行帧同时到达的取消，收帧循环因此停不下来
+        # （python/cpython#86296，3.12 修复）；asyncio.timeout 没有这个问题。
+        async with asyncio.timeout(timeout):
+            raw = await ws.recv()
     except TimeoutError:
         return None
     try:
@@ -473,7 +476,9 @@ async def collect_session_cids(
                 if newest_done and settle_secs is not None:
                     wait = min(wait, settle_secs)
                 try:
-                    raw = await asyncio.wait_for(ws.recv(), timeout=wait)
+                    # 不用 wait_for，原因见 _recv_json。
+                    async with asyncio.timeout(wait):
+                        raw = await ws.recv()
                 except TimeoutError:
                     break
                 try:
