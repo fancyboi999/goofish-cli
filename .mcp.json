@@ -5,7 +5,7 @@
       "command": "uvx",
       "args": [
         "--from",
-        "goofish-cli==0.12.8",
+        "goofish-cli==0.12.9",
         "goofish-cli"
       ],
       "connectionTimeoutMs": 120000,

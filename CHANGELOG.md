@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.12.9](https://github.com/fancyboi999/goofish-cli/compare/v0.12.8...v0.12.9) (2026-12-23)
+
+
+### Bug Fixes
+
+* **message:** 读完消息后不再因未读推送多等 10 秒 ([#100](https://github.com/fancyboi999/goofish-cli/issues/100)) ([258d3b9](https://github.com/fancyboi999/goofish-cli/commit/258d3b9aca96c5f9a59bf56721c4967aeeeb6c50))
+
 ## [0.12.8](https://github.com/fancyboi999/goofish-cli/compare/v0.12.7...v0.12.8) (2026-12-23)
 
 
