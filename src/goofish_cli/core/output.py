@@ -11,6 +11,7 @@ from typing import Any
 import yaml
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
 
 class Format(StrEnum):
@@ -133,9 +134,9 @@ def render(data: Any, fmt: Format = Format.JSON, columns: list[str] | None = Non
         console = Console()
         table = Table(show_header=True, header_style="bold cyan")
         for c in cols:
-            table.add_column(c)
+            table.add_column(Text(str(c)))
         for row in rows:
-            table.add_row(*[str(row.get(c, "")) for c in cols])
+            table.add_row(*[Text(str(row.get(c, ""))) for c in cols])
         console.print(table)
         return
 

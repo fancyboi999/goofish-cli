@@ -1,4 +1,7 @@
 """统一输出渲染器（_as_rows 与 render）的单元测试。"""
+import pytest
+
+from goofish_cli.core import output
 from goofish_cli.core.output import Format, _as_rows, render
 
 # ── _as_rows 结构推导测试 ──────────────────────────────────────────
@@ -105,3 +108,12 @@ def test_render_md_escapes_inferred_headers_and_literal_backslashes(capsys):
         "| --- |",
         r"| A\\\|B |",
     ]
+
+
+@pytest.mark.parametrize("text", ["[nikon] 50mm", "尼康[/b]镜头", "快门 :key: 正常"])
+def test_render_table_prints_user_text_literally(capsys, monkeypatch, text):
+    """标题和消息里的方括号、冒号短码不是 rich 标记，不能被吞掉、替换或触发报错。"""
+    # capsys 不是 TTY，默认会降级成 JSON 而测不到表格
+    monkeypatch.setattr(output, "effective_format", lambda fmt: fmt)
+    render([{text: text}], fmt=Format.TABLE)
+    assert capsys.readouterr().out.count(text) == 2
