@@ -65,7 +65,8 @@ PyPI 由程序自动维护版本 PR、验证、合并、生成 tag 并发布；C
 5. 写单测：纯函数逻辑（解析/编码/状态）用 pytest 覆盖。HTTP/WS 不要 mock 骨架，走真实 Session 的要标 `@pytest.mark.integration`。
 6. 跑一次真实 CLI 验证，贴输出到 PR
 
-新命令自动被 `registry()` 发现，同时对 MCP server 可见。**无需**改别的地方。
+新命令自动被 `registry()` 发现，同时对 MCP server 可见，代码**无需**改别的地方。文档要同步 README 命令表和
+`skills/goofish-overview/references/mcp-tools-index.md`，漏改时 `tests/test_docs_match_commands.py` 会失败。
 
 ## 合规红线
 
