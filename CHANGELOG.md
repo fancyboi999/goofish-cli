@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.12.7](https://github.com/fancyboi999/goofish-cli/compare/v0.12.6...v0.12.7) (2026-12-23)
+
+
+### Bug Fixes
+
+* **skills:** 修正 skill 里会调用失败的工具参数，整理文档并移除 Roadmap ([#95](https://github.com/fancyboi999/goofish-cli/issues/95)) ([481cc90](https://github.com/fancyboi999/goofish-cli/commit/481cc90b9722a7b6faef156a7fa391e06280c54f))
+
 ## [0.12.6](https://github.com/fancyboi999/goofish-cli/compare/v0.12.5...v0.12.6) (2026-12-23)
 
 

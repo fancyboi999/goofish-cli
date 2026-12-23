@@ -10,7 +10,7 @@ OpenClaw `2026.7.1` 及以上；`2026.6.x` 请升级，或使用下面的本地�
 <!-- x-release-please-start-version -->
 ```bash
 openclaw plugins install clawhub:@fancyboi999/openclaw-goofish
-uvx --from goofish-cli==0.12.6 goofish auth login --qr
+uvx --from goofish-cli==0.12.7 goofish auth login --qr
 openclaw plugins inspect goofish --json
 openclaw gateway restart
 ```
