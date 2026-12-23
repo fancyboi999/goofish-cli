@@ -87,3 +87,21 @@ def test_render_table_flat_dict_single_row(capsys):
     render(data, fmt=Format.TABLE, columns=["unb", "valid"])
     out = capsys.readouterr().out
     assert "test_unb_123" in out
+
+
+def test_render_md_keeps_pipes_and_multiline_text_in_one_cell(capsys):
+    render([{"title": "镜头 | 近新", "text": "自提\r\n可试机\r带盒\n无票"}], fmt=Format.MD)
+    assert capsys.readouterr().out.splitlines() == [
+        "| title | text |",
+        "| --- | --- |",
+        r"| 镜头 \| 近新 | 自提<br>可试机<br>带盒<br>无票 |",
+    ]
+
+
+def test_render_md_escapes_inferred_headers_and_literal_backslashes(capsys):
+    render([{"款式|颜色": r"A\|B"}], fmt=Format.MD)
+    assert capsys.readouterr().out.splitlines() == [
+        r"| 款式\|颜色 |",
+        "| --- |",
+        r"| A\\\|B |",
+    ]

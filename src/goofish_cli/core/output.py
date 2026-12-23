@@ -96,6 +96,12 @@ def _as_rows(data: Any, columns: list[str] | None = None) -> tuple[list[str], li
     return columns or [], []
 
 
+def _markdown_cell(value: Any) -> str:
+    """转义表格分隔符，并将单元格内的换行保留在同一行。"""
+    text = str(value).replace("\\", "\\\\").replace("|", "\\|")
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
+
+
 def effective_format(fmt: Format) -> Format:
     return Format.JSON if fmt is Format.TABLE and not sys.stdout.isatty() else fmt
 
@@ -134,10 +140,10 @@ def render(data: Any, fmt: Format = Format.JSON, columns: list[str] | None = Non
         return
 
     if fmt is Format.MD:
-        print("| " + " | ".join(cols) + " |")
+        print("| " + " | ".join(_markdown_cell(c) for c in cols) + " |")
         print("| " + " | ".join("---" for _ in cols) + " |")
         for row in rows:
-            print("| " + " | ".join(str(row.get(c, "")) for c in cols) + " |")
+            print("| " + " | ".join(_markdown_cell(row.get(c, "")) for c in cols) + " |")
         return
 
     if fmt is Format.CSV:
