@@ -1,4 +1,7 @@
 """统一输出渲染器（_as_rows 与 render）的单元测试。"""
+import pytest
+
+from goofish_cli.core import output
 from goofish_cli.core.output import Format, _as_rows, render
 
 # ── _as_rows 结构推导测试 ──────────────────────────────────────────
@@ -87,3 +90,30 @@ def test_render_table_flat_dict_single_row(capsys):
     render(data, fmt=Format.TABLE, columns=["unb", "valid"])
     out = capsys.readouterr().out
     assert "test_unb_123" in out
+
+
+def test_render_md_keeps_pipes_and_multiline_text_in_one_cell(capsys):
+    render([{"title": "镜头 | 近新", "text": "自提\r\n可试机\r带盒\n无票"}], fmt=Format.MD)
+    assert capsys.readouterr().out.splitlines() == [
+        "| title | text |",
+        "| --- | --- |",
+        r"| 镜头 \| 近新 | 自提<br>可试机<br>带盒<br>无票 |",
+    ]
+
+
+def test_render_md_escapes_inferred_headers_and_literal_backslashes(capsys):
+    render([{"款式|颜色": r"A\|B"}], fmt=Format.MD)
+    assert capsys.readouterr().out.splitlines() == [
+        r"| 款式\|颜色 |",
+        "| --- |",
+        r"| A\\\|B |",
+    ]
+
+
+@pytest.mark.parametrize("text", ["[nikon] 50mm", "尼康[/b]镜头", "快门 :key: 正常"])
+def test_render_table_prints_user_text_literally(capsys, monkeypatch, text):
+    """标题和消息里的方括号、冒号短码不是 rich 标记，不能被吞掉、替换或触发报错。"""
+    # capsys 不是 TTY，默认会降级成 JSON 而测不到表格
+    monkeypatch.setattr(output, "effective_format", lambda fmt: fmt)
+    render([{text: text}], fmt=Format.TABLE)
+    assert capsys.readouterr().out.count(text) == 2

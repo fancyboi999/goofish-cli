@@ -11,6 +11,7 @@ from typing import Any
 import yaml
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
 
 class Format(StrEnum):
@@ -96,6 +97,12 @@ def _as_rows(data: Any, columns: list[str] | None = None) -> tuple[list[str], li
     return columns or [], []
 
 
+def _markdown_cell(value: Any) -> str:
+    """转义表格分隔符，并将单元格内的换行保留在同一行。"""
+    text = str(value).replace("\\", "\\\\").replace("|", "\\|")
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
+
+
 def effective_format(fmt: Format) -> Format:
     return Format.JSON if fmt is Format.TABLE and not sys.stdout.isatty() else fmt
 
@@ -127,17 +134,17 @@ def render(data: Any, fmt: Format = Format.JSON, columns: list[str] | None = Non
         console = Console()
         table = Table(show_header=True, header_style="bold cyan")
         for c in cols:
-            table.add_column(c)
+            table.add_column(Text(str(c)))
         for row in rows:
-            table.add_row(*[str(row.get(c, "")) for c in cols])
+            table.add_row(*[Text(str(row.get(c, ""))) for c in cols])
         console.print(table)
         return
 
     if fmt is Format.MD:
-        print("| " + " | ".join(cols) + " |")
+        print("| " + " | ".join(_markdown_cell(c) for c in cols) + " |")
         print("| " + " | ".join("---" for _ in cols) + " |")
         for row in rows:
-            print("| " + " | ".join(str(row.get(c, "")) for c in cols) + " |")
+            print("| " + " | ".join(_markdown_cell(row.get(c, "")) for c in cols) + " |")
         return
 
     if fmt is Format.CSV:
