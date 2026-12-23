@@ -33,8 +33,8 @@
 ## 上传流程
 
 ```
-for path_or_url in images:
-    result = media_upload(path_or_url)
+for path in 本地图片路径:
+    result = media_upload(path=path)
     uploaded.append({
         "url": result["url"],
         "width": result["width"],

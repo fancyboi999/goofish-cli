@@ -44,8 +44,8 @@ Claude Code / Cursor 调 `mcp__goofish__<逻辑名>`。frontmatter 的 `allowed-
 
 ```
 search_items(
-    keyword="<商品核心词>",  # 从用户描述或 item 标题提取
-    # 可以按地理/价格 filter 更精准
+    query="<商品核心词>",  # 从用户描述或 item 标题提取
+    limit=100, pages=3,  # 默认只取 20 条，翻页要同时放宽 limit
 )
 ```
 
@@ -135,11 +135,9 @@ Agent 读 `item_view` 数据 → 在清单里逐项打分 → 找出最可能的
 
 ## 数据源限制
 
-goofish-cli v0.2.4 是**无状态**的——它不记你昨天的曝光是多少。所以：
+goofish-cli 是**无状态**的——它不记你昨天的曝光是多少。所以：
 - "和昨天相比"的对比类诊断做不到
 - 只能基于**当前状态** + **已知规则**推断
-
-未来版本（Roadmap）加历史落盘后，这个 skill 可以做时序归因。
 
 ## 相关 skill
 

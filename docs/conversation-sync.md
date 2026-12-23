@@ -31,6 +31,8 @@ CLI 与 MCP 消费同一注册函数。MCP 适配器返回 `{ok, data}` 或 `{ok
 
 `--watch-secs 0` 显式关闭 WS 发现，不保证 HTTP 未返回的会话能被列出。WS 新发现会话的 unread 仍可能为 null；即使最近消息与对端上下文完整，也不能据此推导未读数。模型调用方应依据字段状态决定是否继续，而非仅依据退出码判断上下文完整。
 
+`message_list_chats(fast=true)` / `message list-chats --fast` 跳过逐会话历史查询，保留 HTTP 和短时 WS 发现；`watch_secs=0` 可进一步关闭 WS。`exclude_system=true` / `--exclude-system` 仅过滤已有分类规则识别的非 0/1 类型，未知类型保留，并返回排除数量。列表返回可用的 `item_id`、独立的 `owner_user_id` / `ext_user_id`；这些字段不能证明买卖角色，`role` 保持 `unknown`。
+
 ## 维护与验证
 
 消息页读取与解析集中在 `core/message_history.py`；连接、握手、ACK 和会话发现由 `core/ws.py` 提供。列表层只承担会话合并、身份选择、摘要构建与排序，不实现另一套协议接收循环。

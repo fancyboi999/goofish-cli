@@ -23,7 +23,7 @@
     {
       "name": "goofish-overview",
       "source": "./skills/goofish-overview",
-      "description": "闲鱼自动化总入口：介绍工具定位、账号模型、15 个 MCP 工具速查、风控底线，并指向其它专项 skill。"
+      "description": "闲鱼自动化总入口：介绍工具定位、账号模型、MCP 工具速查、风控底线，并指向其它专项 skill。"
     },
     {
       "name": "goofish-risk-guard",
