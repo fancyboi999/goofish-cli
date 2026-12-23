@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.12.6](https://github.com/fancyboi999/goofish-cli/compare/v0.12.5...v0.12.6) (2026-12-23)
+
+
+### Bug Fixes
+
+* **output:** 表格和 Markdown 按原文输出标题与消息，不再丢字或错位 ([#93](https://github.com/fancyboi999/goofish-cli/issues/93)) ([ecd3c85](https://github.com/fancyboi999/goofish-cli/commit/ecd3c8533c1e033a64b89d4057c1a1defabcd52e))
+
 ## [0.12.5](https://github.com/fancyboi999/goofish-cli/compare/v0.12.4...v0.12.5) (2026-12-22)
 
 
