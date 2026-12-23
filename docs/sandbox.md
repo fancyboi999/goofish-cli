@@ -4,22 +4,10 @@
 
 需要 Python 3.11+、运行中的本机 Docker Desktop / Docker Engine，以及首次构建镜像时的网络连接。首次会下载 Playwright Ubuntu 镜像和桌面依赖；默认容器资源上限为 3 CPU、3 GB 内存，另有 1 GB 共享内存上限。运行 Chromium 的兼容性仍取决于平台响应，沙箱不保证通过登录或风控验证。
 
-## 安装与版本检查
-
-安装支持沙箱的 `goofish-cli` 版本后确认命令存在：
+## 安装
 
 ```sh
 pip install --upgrade goofish-cli
-goofish sandbox --help
-```
-
-若当前发行版尚未包含该命令，可安装已合并的源码：
-
-```sh
-git clone https://github.com/fancyboi999/goofish-cli.git
-cd goofish-cli
-uv tool install .
-goofish sandbox --help
 ```
 
 `goofish`、`docker` 必须在执行终端和 MCP 客户端可用的 PATH 中。GUI 客户端通常不会读取交互 shell 的配置；找不到 `goofish` 时，先在终端执行 `command -v goofish`，再把得到的绝对路径填入 MCP 的 `command`。Docker 也必须能从该客户端进程的 PATH 找到。
@@ -65,24 +53,11 @@ goofish sandbox browse --item-id <商品ID> --timeout 900
 
 ## MCP
 
-先在终端启动沙箱并完成登录，再**替换**客户端已有的 Goofish server。保持名称 `goofish`，让内置 Skills 的工具前缀继续匹配。支持 `mcpServers` JSON 的客户端配置为：
+先在终端启动沙箱并完成登录，再把客户端已有的 `goofish` server 替换为 `goofish sandbox mcp`。各客户端的配置和连接验证见 [MCP 接入指南](mcp-setup.md#独立桌面模式)。
 
-```json
-{
-  "mcpServers": {
-    "goofish": {
-      "command": "goofish",
-      "args": ["sandbox", "mcp"]
-    }
-  }
-}
-```
+也可使用 uvx，命令为 `uvx`，参数为 `["--from", "goofish-cli", "goofish", "sandbox", "mcp"]`。MCP 通过 `docker exec -i` 的 stdio 连接。浏览器调试端口只监听容器内的 `127.0.0.1:9222`，不映射到宿主机；没有 MCP HTTP 端口。
 
-Codex 的 TOML、Claude Code 的配置位置及客户端验证步骤见 [MCP 接入指南](mcp-setup.md#独立桌面模式)。修改配置后重新连接 MCP 或新建客户端会话，先调用 `auth_status` 确认 `valid=true`，再执行搜索和详情查询。MCP 命令不负责构建、启动沙箱或等待扫码。
-
-已发布包含沙箱功能的版本时，也可使用 uvx，命令为 `uvx`，参数为 `["--from", "goofish-cli", "goofish", "sandbox", "mcp"]`。MCP 通过 `docker exec -i` 的 stdio 连接。浏览器调试端口只监听容器内的 `127.0.0.1:9222`，不映射到宿主机；没有 MCP HTTP 端口。管理命令没有加入业务工具注册表；现有 MCP 工具集合不变。
-
-宿主机 CLI 与镜像应使用同一版本；更新安装后重建镜像。源码安装尚未发布时，请使用本地 `goofish` 的绝对路径，不要让 uvx 拉取缺少沙箱命令的旧发行版。
+宿主机 CLI 与镜像应使用同一版本；更新安装后重建镜像。
 
 `sandbox mcp` 应由客户端启动；直接在交互终端执行会提示配置方法并退出。
 
@@ -109,7 +84,7 @@ goofish sandbox start --rebuild
 
 | 现象 | 处理 |
 |---|---|
-| `sandbox` 命令不存在 | 更新到包含沙箱功能的版本，或从已合并源码安装；确认客户端调用的是同一个可执行文件 |
+| `sandbox` 命令不存在 | 升级 `goofish-cli`；确认客户端调用的是同一个可执行文件 |
 | Docker 不可用 / 沙箱未运行 | 启动 Docker，在终端执行 `goofish sandbox start`；不会回退到本机浏览器 |
 | MCP 找不到命令 | 使用 `goofish` 绝对路径，并检查客户端进程的 Docker PATH |
 | 账号与 CLI 登录态不同 | 在沙箱内执行 `goofish sandbox login` 重新登录；不会混用账号 |

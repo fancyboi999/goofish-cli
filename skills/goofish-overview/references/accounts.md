@@ -4,7 +4,7 @@
 
 - 磁盘：`~/.goofish-cli/cookies.json`（可通过 `GOOFISH_COOKIES_PATH` 覆盖）
 - 内存：`Session.http.cookies`（requests 的 CookieJar）
-- `auth_status` 返回 `{unb, tracknick, nick, valid, h5_token_exp}`
+- `auth_status` 返回 `{unb, tracknick, nick, valid}`，失效时另有 `error`
 
 ## 关键 cookie 字段
 
@@ -17,7 +17,7 @@
 | `x5sec` | 风控通行（可选） | RGV587 风险时需要重导 |
 | `tracknick` | 昵称跟踪 | — |
 
-## 自动续命链路（v0.2.2 - v0.2.4）
+## 自动续命链路
 
 ```
 mtop 调用 → FAIL_SYS_TOKEN_EXOIRED

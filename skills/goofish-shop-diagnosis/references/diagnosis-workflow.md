@@ -14,7 +14,7 @@
 ```
 1. auth_status → 账号状态 OK？
 2. item_view(item_id) → 拉商品详情
-3. search_items(keyword=标题核心词) → 看排名
+3. search_items(query=标题核心词) → 看排名
 4. 按 traffic-drop-causes.md 逐项过
 5. 输出归因 + 修复建议
 ```
@@ -26,14 +26,14 @@
 
 ```
 1. auth_status → 账号闲气值？（让用户告诉你，CLI 拿不到）
-2. search_items(keyword="<卖家主要品类>", filter by seller=自己)
-   → 看自家商品是否都能搜到
+2. search_items(query="<卖家主要品类>")
+   → 看自家商品是否出现在结果里
 3. 如果多数搜不到 → 账号级降权，看 traffic-drop-causes 归因 6
 4. 如果零散有搜不到的 → 看具体商品（回路径 A）
 ```
 
 **用时**：3-5 分钟
-**注意**：v0.2.4 没有"按 seller 筛"的直接 API，需要用"关键词 + 卖家 id"组合搜，有时不够精准。提醒用户这是经验诊断。
+**注意**：搜索不支持按卖家筛选，只能在结果里辨认自家商品。提醒用户这是经验诊断。
 
 ## 路径 C · 时序归因
 

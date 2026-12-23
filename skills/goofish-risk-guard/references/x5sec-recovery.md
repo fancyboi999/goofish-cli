@@ -78,7 +78,7 @@ auth_reset_guard → 再调原接口 → 仍失败 → 是服务端风控
 
 ## 自动化链路的限度
 
-goofish-cli v0.2.2-v0.2.4 有自动刷 token + 自动点"快速进入"，但**这些只解 session 过期，不解风控**。
+goofish-cli 有自动刷 token + 自动点"快速进入"，但**这些只解 session 过期，不解风控**。
 
 ```
 FAIL_SYS_TOKEN_EXOIRED  → 自动刷 ✅

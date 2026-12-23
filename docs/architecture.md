@@ -2,47 +2,22 @@
 
 > 一句话：**Single Registry → CLI / MCP / Skill 三态共享**。加一个新命令只需在 `commands/` 下添一个文件，三种形态自动获得。
 
-参照 [opencli](https://github.com/jackwener/opencli) 的 single registry 思路实现。
+single registry 思路参照 [opencli](https://github.com/jackwener/opencli)。
 
 ## 分层
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│  形态层（Surface）                                           │
-│  ├─ cli.py          Typer → registry 生成子命令树           │
-│  ├─ mcp_server.py   MCPServer → registry 注册 @mcp.tool()   │
-│  └─ skills/*        SKILL.md（v0.2 规划）                    │
-└─────────────────────────────────────────────────────────────┘
-                             ▲
-                             │ iter_commands()
-┌─────────────────────────────────────────────────────────────┐
-│  Registry 层                                                 │
-│  core/registry.py   @command(...) 注册中心（单例）          │
-└─────────────────────────────────────────────────────────────┘
-                             ▲
-                             │ discover()
-┌─────────────────────────────────────────────────────────────┐
-│  命令层（Business）                                          │
-│  commands/<ns>/<action>.py                                  │
-│    auth/    login, status, reset-guard                      │
-│    item/    get, publish, delete                            │
-│    media/   upload                                          │
-│    category/recommend                                       │
-│    location/default                                         │
-└─────────────────────────────────────────────────────────────┘
-                             ▲
-                             │ call / acquire / watch
-┌─────────────────────────────────────────────────────────────┐
-│  Core 层（Infra）                                            │
-│  core/sign.py       MTOP 签名 + IM 消息号 + 推送解码       │
-│  core/session.py    cookie 加载 + requests.Session          │
-│  core/mtop.py       统一 mtop 调用 + 错误分类               │
-│  core/limiter.py    账号业务桶限流（经营/媒体分开）          │
-│  core/guard.py      风控熔断（RGV587 → trip）              │
-│  core/output.py     统一渲染 json/yaml/table/md/csv         │
-│  core/errors.py     异常体系 + exit_code                    │
-└─────────────────────────────────────────────────────────────┘
+形态层    cli.py（Typer 子命令） · mcp_server.py（MCP tool） · skills/（SKILL.md）
+             ▲ iter_commands()
+Registry  core/registry.py：@command(...) 注册中心
+             ▲ discover()
+命令层    commands/<ns>/<action>.py：每个命令一个文件
+             ▲ call / write_operation / watch
+Core 层   core/：签名、会话、mtop 调用、浏览器、WS、限流熔断、输出渲染
 ```
+
+`sandbox/` 不属于 registry：它把整个 CLI/MCP 放进 Docker 运行，见[沙箱指南](sandbox.md)。
+当前命令以 `goofish list-commands` 为准，各 core 模块的职责见文件头注释。
 
 ## 关键设计：`@command` 装饰器
 
@@ -73,7 +48,7 @@ def get(item_id: str) -> dict:
 
 ## 风控护栏
 
-1. **滑动窗口预算**（`core/limiter.py`）：按账号和业务桶计数。发布与下架共用 `item.write`，消息用 `message.write`，默认各 1 次/分钟；上传用独立 `media.write`，默认 9 次/分钟。经营预算通过 `GOOFISH_WRITE_RPM` 配置，媒体通过 `GOOFISH_MEDIA_WRITE_RPM` 配置。这是本机预算，不代表平台额度。
+1. **滑动窗口预算**（`core/limiter.py`）：按账号和业务桶计数。发布、修改、擦亮与下架共用 `item.write`，消息用 `message.write`，默认各 1 次/分钟；上传用独立 `media.write`，默认 9 次/分钟。经营预算通过 `GOOFISH_WRITE_RPM` 配置，媒体通过 `GOOFISH_MEDIA_WRITE_RPM` 配置。这是本机预算，不代表平台额度。
 2. **熔断**（`core/guard.py`）：所有写端点先检查账号熔断；命中 `RiskControlError` 后持久化，默认 10 分钟。旧版共享熔断和预算须自然过期。保存失败保留原始风控错误并提示停止写入。
 3. **持久化**（`core/local_state.py`）：稳定锁文件覆盖读、检查和原子替换事务；跨 CLI 进程和 MCP 线程共享。损坏状态拒绝写入，不静默清零。可通过 `GOOFISH_LIMITER_PATH`、`GOOFISH_GUARD_PATH` 选择隔离状态路径。
 4. **响应识别**：MTop 与上传端点根据真实响应确认成功或拒绝。失败尝试不退预算；结果未知时先回读，不自动重发。
@@ -91,6 +66,3 @@ def get(item_id: str) -> dict:
 - **`t` 毫秒位**：`int(time.time() * 1000)` 取真实毫秒（避免 `int(time.time()) * 1000` 把末三位抹成 000 的精度陷阱）
 - **默认地址**：优先 `selectedPoi`，缺失时使用第一个常用地址；发布使用返回的 `selected` DTO，显式地址通过 `location_json` 提供。
 - **风控识别**：扫描响应体关键字（`RGV587_ERROR` / `punish` / `FAIL_SYS_USER_VALIDATE`），命中即熔断
-- **限流**：滑动窗口预算持久化在 `~/.goofish-cli/limiter.json`
-- **形态**：CLI + MCP（+ Skill 规划），同一份 registry 输出三种形态
-- **命令组织**：每命令一个文件，`@command(...)` 装饰器自注册，参照 opencli

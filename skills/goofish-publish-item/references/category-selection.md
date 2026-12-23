@@ -9,7 +9,7 @@
 ```
 category_recommend(
     title="候选标题（尽量带品牌+核心词）",
-    images=["首图URL"]
+    images_json='[{"url":"...","width":1024,"height":1024}]'  # media_upload 收据，可省略
 )
 ```
 

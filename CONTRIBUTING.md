@@ -50,7 +50,7 @@ clawhub package publish ./openclaw-goofish-<version>.tgz \
 2. **新增 WebSocket 行为** — 必须让 `message watch` 跑起来并实际收到一条远端消息（或 send 到真实 cid），贴出现场日志。
 3. **改签名 / 风控相关** — 必须手工跑 `goofish auth status` 验证旧 cookie 仍有效，以及新逻辑不触发 `RGV587_ERROR` / `FAIL_SYS_USER_VALIDATE`。
 
-"我只是小改" 也不能跳过。参考 [真实验证准则](./docs/architecture.md#验证准则)。
+"我只是小改" 也不能跳过。
 
 ## 版本与发布
 

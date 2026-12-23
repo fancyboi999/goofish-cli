@@ -81,27 +81,9 @@ OpenClaw `2026.7.1` 的 `openclaw mcp doctor` 只读取 `openclaw.json` 中的
 
 ## 可用工具
 
-启动后 Claude 获得以下 tool；skills 中使用 Claude 的
-`mcp__goofish__<逻辑名>` 前缀：
-
-| Tool 名 | 说明 |
-|---|---|
-| `auth_login` | 导入 cookie（默认隐藏） |
-| `auth_status` | 检查登录态 |
-| `auth_reset_guard` | 解除风控熔断（默认隐藏） |
-| `item_get` | 查询商品（只读） |
-| `item_view` | 浏览器商品详情 |
-| `item_list` | 查询自己的商品 |
-| `item_publish` | 发布商品（写） |
-| `item_delete` | 下架商品（写） |
-| `media_upload` | 上传图片 |
-| `category_recommend` | AI 类目识别 |
-| `location_default` | 获取默认地址 |
-| `search_items` | 搜索商品 |
-| `message_history` | 消息历史 |
-| `message_list_chats` | 会话列表 |
-| `message_send` | 发送消息（写） |
-| `skills_install` | 安装内置 Skills（默认隐藏） |
+工具名是命令路径换成下划线：`goofish item get` → `item_get`，各宿主再加自己的前缀
+（Claude Code / Cursor 为 `mcp__goofish__`，OpenClaw 为 `goofish__`）。命令含义见
+[README 命令表](../README.md#-命令详略与真实输出)，参数以客户端读到的 tool schema 为准。
 
 `message_watch` 不通过 MCP 暴露：它持续向 stdout 写 JSONL，会破坏 stdio 协议帧；需要监听时在终端执行 `goofish message watch`。
 
@@ -112,7 +94,7 @@ stdio server 默认隐藏 `auth_login`、`auth_reset_guard`、`skills_install` �
 | 环境变量 | 作用 |
 |---|---|
 | `GOOFISH_MCP_INCLUDE_ADMIN=1` | 恢复上述三个管理命令 |
-| `GOOFISH_MCP_READ_ONLY=1` | 隐藏全部写操作（发布、下架、改价、发消息、上传等），适合只读的辅助 Agent |
+| `GOOFISH_MCP_READ_ONLY=1` | 隐藏全部写操作（发布、修改、擦亮、下架、发消息、上传），适合只读的辅助 Agent |
 | `GOOFISH_MCP_ALLOW_TOOLS=a,b` | 只暴露列出的工具 |
 | `GOOFISH_MCP_EXCLUDE_TOOLS=a,b` | 额外隐藏列出的工具 |
 
@@ -127,6 +109,11 @@ stdio server 默认隐藏 `auth_login`、`auth_reset_guard`、`skills_install` �
 - 扫码登录和登录态刷新仍使用独立浏览器，不读写共享浏览器的登录态。
 - 不开启远程调试端口，其他本机进程无法连接这个浏览器。沙箱模式本身已使用常驻浏览器，不受此设置影响。
 
+本机浏览器默认使用系统 Chrome，登录态刷新和 CLI 也遵循以下规则：
+
+- 没有系统 Chrome 时，设置 `GOOFISH_CHROME_CHANNEL=chromium` 使用 Playwright 自带 Chromium（需 `playwright install chromium`），或用 `GOOFISH_CHROME_PATH=/path/to/chrome` 指定可执行文件（优先级更高）。自带 Chromium 的指纹更易触发风控。
+- Linux 没有显示器时，自动通过 Xvfb 分配虚拟显示器，用完即清理。缺少 Xvfb 时安装 xvfb，或设置 `GOOFISH_HEADLESS=1`（可能触发平台风控）。
+
 ### 协议版本
 
 server 基于 MCP Python SDK v2：支持 2026-07-28 协议的客户端直接使用新协议，旧客户端通过 initialize 握手协商 2024-11-05 至 2025-11-25 的版本，无需配置。
@@ -139,10 +126,9 @@ server 基于 MCP Python SDK v2：支持 2026-07-28 协议的客户端直接使�
 
 ## 首次使用
 
-1. 从 Chrome DevTools 导出 goofish.com cookie（JSON 数组）到本地文件
-2. 跑一次 CLI 导入：`goofish auth login ~/Downloads/goofish-cookies.json`
-3. Claude 会话里问："帮我查一下 itemId 1046118265141 的商品信息"
-4. Claude 会自动调用 `item_get` tool
+1. 在终端执行 `goofish auth login` 读取本机浏览器的登录态；没有登录态时用 `goofish auth login --qr` 扫码
+2. Claude 会话里问："帮我查一下 itemId 1046118265141 的商品信息"
+3. Claude 会自动调用 `item_get` tool
 
 ## 调试
 
@@ -157,18 +143,10 @@ for t in asyncio.run(mcp.list_tools()):
     print(t.name)
 "
 ```
+
 ## 独立桌面模式
 
-浏览器自动化需要隔离到 Docker 虚拟桌面时，先在终端完成：
-
-```sh
-goofish sandbox --help
-goofish sandbox start
-goofish sandbox login
-goofish sandbox run auth status --format json
-```
-
-需要运行中的本机 Docker，以及包含沙箱命令的 CLI 版本。终端会输出观察链接，默认 `http://127.0.0.1:16080/vnc.html?autoconnect=1&resize=scale`，由用户手动打开、扫码确认。不要把观察链接填成 MCP URL；MCP 使用 stdio。缺少命令时，见[源码安装及升级](sandbox.md#安装与版本检查)。
+先按[沙箱指南](sandbox.md#启动和登录)启动沙箱并完成登录。观察链接只用于人工操作，不要填成 MCP URL；MCP 使用 stdio。
 
 随后替换已有的 `goofish` server，保留这个名称以兼容 Skills。不要另留一个本机 Goofish server 让 Agent 选择。普通 `uvx goofish-cli` 不会进入沙箱。
 
@@ -203,23 +181,10 @@ args = ["sandbox", "mcp"]
 
 ### 连接验证与恢复
 
-桌面客户端找不到 `goofish` 时，将 `command` 改为终端中 `command -v goofish` 输出的绝对路径；同时确保客户端 PATH 中能找到 `docker`。源码安装尚未发布时，使用该源码环境内的 `goofish` 路径。
+桌面客户端找不到 `goofish` 时，将 `command` 改为终端中 `command -v goofish` 输出的绝对路径；同时确保客户端 PATH 中能找到 `docker`。
 
 更新配置后重新连接 MCP 或新建客户端会话。先调用 `auth_status`，应返回 `ok=true` 且 `valid=true`；然后调用 `search_items` 和 `item_get`/`item_view`。`sandbox mcp` 不负责构建或启动容器，容器停止时会明确失败，不会改用本机浏览器。
 
-平台要求验证时，在终端执行 `goofish sandbox browse --item-id <商品ID>`，由用户在同一虚拟桌面完成验证。升级 CLI 后，执行 `goofish sandbox stop`、`goofish sandbox start --rebuild`，再重新连接客户端，原状态卷保留。完整的端口、状态保存、uvx 和常见问题见[沙箱指南](sandbox.md)。
+平台验证、升级和常见问题见[沙箱指南](sandbox.md)。
 
-OpenClaw bundle 的默认 `.mcp.json` 仍是本机模式，本次没有增加 bundle 沙箱开关；不要把安装 bundle 等同于启用沙箱。
-
-### 商品属性、离线预览和快速会话列表
-
-- `category_recommend` 保留原返回字段，并增加 `properties`（属性 ID/名称、候选值及可用时的 required）。推荐值不会自动选中。可将完整的 MCP 成功结果 `{"ok": true, "data": ...}` 或其中的 `data` 序列化为 JSON 字符串，传给发布的 `category_json` 或更新的 `attributes_json`。实际更新以在线 editDetail 类目为准，类目或频道 ID 不匹配时会在上传和提交前报错。
-- `item_publish` / `item_update` 新增可选 `attr` 字符串数组，如 `["品牌=雅浚"]` 或 `["1:2"]`。CLI 使用重复的 `--attr '品牌=雅浚'` / `--attr '1:2'`。每个属性只选一个值；未知或歧义名称会报错。名称和数字 ID 都必须从候选目录或已有标签解析出属性名、值名；无法解析时直接报错，不发送只有 ID 的标签。
-- 发布通过 `category_json` 的 `properties` 或原始推荐卡片解析名称。更新默认从 editDetail 标签的 `properties` 字符串解析已有值；新值无法解析时，请将 `goofish category recommend` 的输出作为 JSON 字符串传入 `attributes_json` / `--attributes-json`。更新按属性 ID 覆盖，保留其他标签及原有扩展字段；`clear_attrs=true` / `--clear-attrs` 清空旧属性后应用新选择，保留 `-10000` 分类标签。发布传入属性时会先加入分类标签；未传属性仍发送空数组。
-- 两个命令支持 `dry_run=true` / `--dry-run`，不加载登录态、不发请求、不上传。发布显示拟提交标签；更新显示标签合并项，没有提供含 `itemLabelExtList` 的详情快照时 `labels_complete=false`，最终保留项在真实执行时读取。离线名称和 ID 解析都需要提供上述 JSON 数据；清空属性的预览若缺少详情快照，也不能显示最终保留的分类标签。
-- 发布和更新的标题最多 30 个字符（中英文都按 1 个计），且不能含 emoji。实测平台会把超过 30 个字符的标题静默截断，含 emoji 的标题会被拒绝，因此本地提前报错。JPEG 上传在安装 Pillow 时自动纠正 EXIF 方向（`pip install "goofish-cli[images]"`）；未安装时原样上传，并记录 debug 日志。
-- `message_list_chats(fast=true)` / `message list-chats --fast` 跳过逐会话历史查询，保留 HTTP 和短时 WS 发现；`watch_secs=0` 可进一步关闭 WS。`exclude_system=true` / `--exclude-system` 仅过滤已有分类规则识别的非 0/1 类型，未知类型保留，并返回排除数量。默认行为不变。返回可用的 `item_id`、独立的 `owner_user_id` / `ext_user_id`；这些字段不能证明买卖角色，`role` 保持 `unknown`。
-- Linux 无 DISPLAY/WAYLAND_DISPLAY 时，默认有头浏览器通过 Xvfb 的 `-displayfd` 自动分配虚拟显示器，生命周期结束即清理，不修改全局 DISPLAY。缺少 Xvfb 时会提示安装 xvfb、使用 `xvfb-run`，或设置 `GOOFISH_HEADLESS=1`（可能触发平台风控）。登录态刷新也保留此提示。
-- 本机浏览器默认使用系统 Chrome（`channel="chrome"`）。没有系统 Chrome 的服务器/容器可设置 `GOOFISH_CHROME_CHANNEL=chromium` 使用 Playwright 自带 Chromium（需 `playwright install chromium`），或 `GOOFISH_CHROME_PATH=/path/to/chrome` 指定可执行文件（优先级更高）。找不到浏览器时报错会提示这两个变量；自动刷新登录态时仍以退出码 77 报出该提示。自带 Chromium 指纹更易触发风控，建议保持默认有头模式（Linux 无显示器时自动用 Xvfb）。
-
-CPV 的 `itemLabelExtList` 形状已由用户提供的真实 edit 成功及 editDetail 回读样本验证：包含 `channelCateId`、`isUserClick`、`labelType`、`from`、`text` 和 `properties="pid##属性名:vid##值名"`；更新原样保留未修改的标签，更换属性值时移除旧值的 `labelId`。已在真实账号上验证：带属性发布后，editDetail 回读到所选属性；更新属性后回读到新值。发布后立即编辑同样成功，没有观察到编辑冷却。
+OpenClaw bundle 的默认 `.mcp.json` 是本机模式，没有沙箱开关；安装 bundle 不等于启用沙箱。

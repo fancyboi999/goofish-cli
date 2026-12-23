@@ -130,8 +130,10 @@ item_get(item_id=...)  # 拿商品的最新状态，价格/标题/是否在售
 ### Step 7 · 发送
 
 ```
-message_send(cid=..., text="...")
+message_send(cid=session_id, toid=peer_user_id, text="...")
 ```
+
+`toid` 是对方用户 ID，取自 `message_list_chats` 的 `peer_user_id`；缺失时不要猜，先补信息。
 
 成功后：
 - 给用户确认"已发"
