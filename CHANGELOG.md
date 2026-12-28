@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.12.10](https://github.com/fancyboi999/goofish-cli/compare/v0.12.9...v0.12.10) (2026-12-28)
+
+
+### Documentation
+
+* 移除已结束合作的 IPWO 推广 ([#106](https://github.com/fancyboi999/goofish-cli/issues/106)) ([a5f2303](https://github.com/fancyboi999/goofish-cli/commit/a5f230310cc68f61c25c8886ecbb9048eecb6bd1))
+
 ## [0.12.9](https://github.com/fancyboi999/goofish-cli/compare/v0.12.8...v0.12.9) (2026-12-23)
 
 
